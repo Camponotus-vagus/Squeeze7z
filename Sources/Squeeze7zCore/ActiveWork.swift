@@ -51,7 +51,13 @@ final class ActiveWork: @unchecked Sendable {
         pids.removeAll()
         directories.removeAll()
         lock.unlock()
-        for pid in children { kill(pid, SIGKILL) }
+        for pid in children {
+            #if os(Windows)
+            WindowsFS.terminate(pid)
+            #else
+            kill(pid, SIGKILL)
+            #endif
+        }
         for dir in dirs { FileTree.forceRemove(URL(fileURLWithPath: dir)) }
     }
 
@@ -59,7 +65,7 @@ final class ActiveWork: @unchecked Sendable {
 
     static func writeOwnerMarker(in directory: URL) {
         let file = directory.appendingPathComponent(ownerFileName)
-        try? Data("\(getpid())\n".utf8).write(to: file)
+        try? Data("\(ProcessInfo.processInfo.processIdentifier)\n".utf8).write(to: file)
     }
 
     static func removeOwnerMarker(in directory: URL) {
@@ -67,9 +73,13 @@ final class ActiveWork: @unchecked Sendable {
     }
 
     static func isProcessAlive(_ pid: Int32) -> Bool {
+        #if os(Windows)
+        return WindowsFS.isProcessAlive(pid)
+        #else
         if pid == getpid() { return true }
         if kill(pid, 0) == 0 { return true }
         return errno == EPERM
+        #endif
     }
 
     /// Removes job directories under `root` whose owner process is gone. Directories without a marker

@@ -385,12 +385,21 @@ public enum OptimizerError: Error, Sendable, LocalizedError, Equatable {
         case .toolFailed(let c, let code, let err): "7zz failed (\(code)) running \(c): \(err)"
         case .verificationFailed(let s): "Verification failed: \(s)"
         case .cancelled: "Cancelled."
-        case .unreadable(let s):
-            "Cannot read \(s). It has no read permission, so it cannot be repacked safely."
+        case .unreadable(let s): Self.unreadableText(s)
         case .folderProblem(let s): s
         case .outputKept(let path, let reason):
             "The optimized archive was kept at \(path) because the original could not be replaced cleanly: \(reason)"
         }
+    }
+}
+
+extension OptimizerError {
+    fileprivate static func unreadableText(_ s: String) -> String {
+        #if os(Windows)
+        return "Cannot read \(s). Close the programs that use it or check its permissions: it cannot be repacked safely."
+        #else
+        return "Cannot read \(s). It has no read permission, so it cannot be repacked safely."
+        #endif
     }
 }
 

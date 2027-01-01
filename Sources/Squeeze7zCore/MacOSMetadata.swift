@@ -18,11 +18,15 @@ enum MacOSMetadata {
         let inside = snapshot.files.filter { $0.key.hasPrefix(prefix) }
         guard !inside.isEmpty, snapshot.files[folderName] == nil else { return 0 }
         for (path, info) in inside {
-            let name = (path as NSString).lastPathComponent
+            let name = PathText.lastComponent(path)
             guard name.hasPrefix("._"), !info.isSymlink, info.size >= 4,
                   isAppleDouble(root.appendingPathComponent(path)) else { return 0 }
         }
+        #if os(Windows)
+        WindowsFS.remove(root.appendingPathComponent(folderName, isDirectory: true).path)   // read-only files too
+        #else
         try FileManager.default.removeItem(at: root.appendingPathComponent(folderName, isDirectory: true))
+        #endif
         snapshot.files = snapshot.files.filter { !$0.key.hasPrefix(prefix) }
         snapshot.directories = snapshot.directories.filter { $0.key != folderName && !$0.key.hasPrefix(prefix) }
         snapshot.emptyDirectories.removeAll { $0 == folderName || $0.hasPrefix(prefix) }

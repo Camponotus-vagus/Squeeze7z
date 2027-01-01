@@ -8,14 +8,16 @@ extension SevenZipTool {
                  progress: (@Sendable (ToolProgress) -> Void)? = nil) async throws {
         try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
         let hasLinks = listing.entries.contains { $0.isSymlink }
-        var args = ["x"] + Self.quietSwitches + ["-spd", "-scsUTF-8", "-o" + directory.path]
+        var args = ["x"] + Self.quietSwitches + ["-spd", "-scsUTF-8", "-o" + directory.nativePath]
         if hasLinks { args.append("-snld20") }
         // APFS and HFS+ images: 7zz would write each extended attribute as an extra file `name:attribute`
         // that the listing does not show. They are metadata, not content, and cannot go into a 7z.
         if Self.skipsAlternateStreams(listing) { args.append("-sns-") }
-        args.append(archive.standardizedFileURL.path)
+        args.append(archive.standardizedFileURL.nativePath)
         try await runChecked(args, progress: progress)
+        #if !os(Windows)   // archives with links are refused there
         if hasLinks { try await restoreSymlinks(archive: archive, listing: listing, root: directory) }
+        #endif
     }
 
     /// True for file system images (inside a dmg), where extended attributes come out as separate files.
@@ -23,6 +25,7 @@ extension SevenZipTool {
         ["apfs", "hfs"].contains(listing.format.lowercased())
     }
 
+    #if !os(Windows)
     private func restoreSymlinks(archive: URL, listing: ArchiveListing, root: URL) async throws {
         let fm = FileManager.default
         for entry in listing.entries where entry.isSymlink {
@@ -58,6 +61,7 @@ extension SevenZipTool {
             try fm.createSymbolicLink(atPath: url.path, withDestinationPath: target)
         }
     }
+    #endif
 }
 
 enum SourceChecks {
@@ -71,6 +75,13 @@ enum SourceChecks {
     /// another Unicode form.
     static func key(_ path: String) -> String { canonicalPath(path).precomposedStringWithCanonicalMapping }
 
+    #if os(Windows)
+    /// Creating a link takes a privilege that ordinary accounts do not have, so links cannot be copied faithfully.
+    static func linkRefusal(_ path: String) -> String {
+        "\(path) is a symbolic link or junction, which Squeeze7z cannot store on Windows"
+    }
+    #endif
+
     /// Rejects archives that cannot be repacked safely or faithfully: entries that climb out of the
     /// extraction folder (`..`), device/FIFO/socket entries, and entries stored below a symlink.
     static func ensureSafe(_ listing: ArchiveListing) throws {
@@ -81,10 +92,19 @@ enum SourceChecks {
             if entry.isSpecialFile {
                 throw OptimizerError.notAnArchive("contains device/FIFO/socket entries that 7z cannot store (\(entry.path))")
             }
+            #if os(Windows)
+            if entry.isSymlink { throw OptimizerError.notAnArchive(linkRefusal(entry.path)) }
+            for name in canonicalPath(entry.path).split(separator: "/") {
+                if let problem = WindowsFS.nameProblem(String(name)) {
+                    throw OptimizerError.notAnArchive("\(entry.path) cannot be extracted under its own name: \(problem)")
+                }
+            }
+            #endif
         }
         try ensureSafeLinks(listing)
     }
 
+    #if !os(Windows)
     /// Resolves the location of a symlink below `root`, creating missing parent directories one by one
     /// and refusing any parent that is a symlink or not a directory. Returns the (not yet existing) link URL.
     static func prepareLinkLocation(components: [String], root: URL) throws -> URL {
@@ -102,6 +122,7 @@ enum SourceChecks {
         }
         return URL(fileURLWithPath: current + "/" + components[components.count - 1])
     }
+    #endif
 
     /// Rejects archives that would write through a symlink (an entry below a symlink entry).
     static func ensureSafeLinks(_ listing: ArchiveListing) throws {

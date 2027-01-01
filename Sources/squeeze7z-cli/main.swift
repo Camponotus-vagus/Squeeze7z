@@ -7,15 +7,19 @@ let usage = """
 Usage:
   squeeze7z-cli optimize [options] FILE_OR_FOLDER...
   squeeze7z-cli inspect FILE
+  squeeze7z-cli scan [--archives-in-folders] FILE_OR_FOLDER...
 
 A folder given to optimize is compressed into FOLDER_NAME.7z next to it (or in --out). It is never trashed,
 whatever --replace says.
+
+scan prints, as one line of JSON, what the files and folders would add to a queue: a folder to compress, or with
+--archives-in-folders the archives inside it.
 
 Options for optimize:
   --mode M          fast | smart | normal | good | best | ultra | extreme | extreme2   (default: smart)
   --sampling N      0...6, trials on samples of N*5 MB per group              (default: 0)
   --out DIR         write results into DIR instead of next to the source
-  --replace         move the source to the Trash and put NAME.7z in its place
+  --replace         move the source to the Trash (Recycle Bin) and put NAME.7z in its place
   --json            print results as JSON on stdout
   --dict MB         LZMA dictionary size in MB                                (default: 128)
   --ppmd-mem MB     PPMd memory in MB                                         (default: 256)
@@ -31,9 +35,12 @@ Options for optimize:
   --no-modern-filters  leave out the ARM64 and RISC-V filters, so 7-Zip before 23 can extract the result
   --modern-filters  accepted for compatibility: the ARM64 and RISC-V filters are on by default
   --single-stream   fast/smart: no parallel block for jpg, mp4, zip…; one LZMA2 stream as 7zz -mx9
+  --min-group KB    merge groups smaller than KB into their category           (default: 64)
   --low-cpu         one thread, one trial at a time
   --keep-temp       keep the temporary directory for debugging
   --quiet           no progress output on stderr
+  --events          one input only: progress and result as one JSON object per line on stdout
+  --cancel-on-stdin-close  cancel the run when standard input is closed
 """
 
 func fail(_ message: String) -> Never {
@@ -56,6 +63,8 @@ struct Options {
     var settings = OptimizerSettings()
     var json = false
     var quiet = false
+    var events = false
+    var cancelOnStdinClose = false
     var files: [String] = []
 }
 
@@ -80,7 +89,7 @@ func parseOptions(_ args: [String]) -> Options {
             }
             o.settings.mode = m
         case "--sampling": o.settings.samplingLevel = min(max(intValue(a), 0), 6)
-        case "--out": o.settings.outputDirectory = URL(fileURLWithPath: value(a), isDirectory: true)
+        case "--out": o.settings.outputDirectory = HostProcess.url(forArgument: value(a), isDirectory: true)
         case "--replace": o.settings.outputMode = .replaceOriginal
         case "--json": o.json = true
         case "--dict": o.settings.lzmaDictionaryMB = intValue(a)
@@ -97,9 +106,12 @@ func parseOptions(_ args: [String]) -> Options {
         case "--modern-filters": o.settings.allowModernFilters = true
         case "--no-modern-filters": o.settings.allowModernFilters = false
         case "--single-stream": o.settings.parallelMediaBlocks = false
+        case "--min-group": o.settings.minGroupBytes = max(0, intValue(a)) * 1024
         case "--low-cpu": o.settings.lowCPU = true
         case "--keep-temp": o.settings.keepTempFiles = true
         case "--quiet": o.quiet = true
+        case "--events": o.events = true
+        case "--cancel-on-stdin-close": o.cancelOnStdinClose = true
         case "-h", "--help": print(usage); exit(0)
         default:
             if a.hasPrefix("--") { fail("Unknown option \(a)\n\n\(usage)") }
@@ -136,7 +148,7 @@ func printReport(_ r: OptimizationResult) {
     switch r.outcome {
     case .optimized:
         print("  original \(bytes(r.originalBytes)) -> optimized \(bytes(r.optimizedBytes)), saved \(bytes(r.savedBytes)) (\(String(format: "%.2f", pct)) %)")
-        if let out = r.outputURL { print("  output: \(out.path)") }
+        if let out = r.outputURL { print("  output: \(HostProcess.displayPath(out))") }
     case .noGain:
         print("  no gain: best result \(bytes(r.optimizedBytes)) vs original \(bytes(r.originalBytes)); nothing written")
     }
@@ -145,18 +157,24 @@ func printReport(_ r: OptimizationResult) {
 func runOptimize(_ args: [String]) async -> Int32 {
     let o = parseOptions(args)
     guard !o.files.isEmpty else { fail("No input files or folders.\n\n\(usage)") }
+    if o.events && o.files.count != 1 { fail("--events takes exactly one file or folder.") }
+    if o.cancelOnStdinClose { watchStandardInput() }
     let tool: SevenZipTool
-    do { tool = try SevenZipTool.locate() } catch { fail(error.localizedDescription) }
+    do { tool = try SevenZipTool.locate() } catch {
+        if o.events { EventLine.failure(error).send(); return 1 }
+        fail(error.localizedDescription)
+    }
     // Inputs run one after the other: each job may use the whole memory budget.
     var settings = o.settings
     settings.parallelJobs = 1
     let optimizer = ArchiveOptimizer(tool: tool, settings: settings)
     optimizer.sweepStaleTemporaryFiles()
+    if o.events { return await runEvents(optimizer, HostProcess.url(forArgument: o.files[0])) }
     let quiet = o.quiet || o.json
     var status: Int32 = 0
     var results: [OptimizationResult] = []
     for path in o.files {
-        let url = URL(fileURLWithPath: path)
+        let url = HostProcess.url(forArgument: path)
         if !quiet { err("== \(url.lastPathComponent)") }
         let lastStep = StepMarker()
         do {
@@ -195,7 +213,7 @@ func runInspect(_ args: [String]) async -> Int32 {
     guard args.count == 1 else { fail("inspect takes exactly one file.\n\n\(usage)") }
     let tool: SevenZipTool
     do { tool = try SevenZipTool.locate() } catch { fail(error.localizedDescription) }
-    let url = URL(fileURLWithPath: args[0])
+    let url = HostProcess.url(forArgument: args[0])
     if ArchiveOptimizer.isFolder(url) {
         err("\(url.lastPathComponent) is a folder: inspect reads archives. Use optimize to compress the folder.")
         return 1
@@ -231,6 +249,44 @@ func runInspect(_ args: [String]) async -> Int32 {
     }
 }
 
+/// Runs one job and reports it as JSON lines (`--events`).
+func runEvents(_ optimizer: ArchiveOptimizer, _ url: URL) async -> Int32 {
+    #if !os(Windows)
+    signal(SIGPIPE, SIG_IGN)   // a reader that went away must not stop the clean-up
+    #endif
+    do {
+        let result = try await optimizer.optimize(url) { EventLine($0).send() }
+        EventLine(result).send()
+        return 0
+    } catch {
+        EventLine.failure(error).send()
+        return 1
+    }
+}
+
+func runScan(_ args: [String]) -> Int32 {
+    var archivesInFolders = false
+    var urls: [URL] = []
+    for a in args {
+        if a == "--archives-in-folders" { archivesInFolders = true }
+        else if a.hasPrefix("--") { fail("Unknown option \(a)\n\n\(usage)") }
+        else { urls.append(HostProcess.url(forArgument: a)) }
+    }
+    writeLine(QueueScan.collect(urls, archivesInFolders: archivesInFolders))
+    return 0
+}
+
+/// Cancels the run when standard input is closed (`--cancel-on-stdin-close`): the program that started this one
+/// asked for it, or is gone.
+func watchStandardInput() {
+    let current = JobHolder.shared
+    Thread.detachNewThread {
+        HostProcess.waitForStandardInputToClose()
+        current.cancel()
+    }
+}
+
+HostProcess.prepare()
 let arguments = Array(CommandLine.arguments.dropFirst())
 guard let command = arguments.first else { print(usage); exit(2) }
 
@@ -247,14 +303,23 @@ let work = Task { () -> Int32 in
     switch command {
     case "optimize": return await runOptimize(Array(arguments.dropFirst()))
     case "inspect": return await runInspect(Array(arguments.dropFirst()))
+    case "scan": return runScan(Array(arguments.dropFirst()))
     case "-h", "--help", "help": print(usage); return 0
     default: fail("Unknown command \(command)\n\n\(usage)")
     }
 }
 
+JobHolder.shared.set(work)
+
 // Ctrl-C, `kill` and a closing terminal all cancel the run, so the 7zz children are stopped and the
 // temporary folder is removed before exiting. A second signal gives up waiting and exits at once
 // (the exit hook still kills the children and removes the temporary folder).
+#if os(Windows)
+HostProcess.onInterrupt {
+    signalRecord.set(2)
+    JobHolder.shared.cancel()
+}
+#else
 var signalSources: [DispatchSourceSignal] = []
 for sig in [SIGINT, SIGTERM, SIGHUP] {
     signal(sig, SIG_IGN)
@@ -267,6 +332,7 @@ for sig in [SIGINT, SIGTERM, SIGHUP] {
     source.resume()
     signalSources.append(source)
 }
+#endif
 let status = await work.value
 if signalRecord.received != 0 { exit(128 + signalRecord.received) }
 exit(status)

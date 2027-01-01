@@ -13,7 +13,7 @@ struct ProcessOutput: Sendable {
     /// Only the segments go: a message 7zz prints right after erasing the progress, on the same line (the
     /// password prompt), stays. Output of runs without progress is left as it is (a name may hold a backspace).
     var outputText: String {
-        let text = String(decoding: standardOutput, as: UTF8.self)
+        let text = PathText.decode(standardOutput)
         guard hadProgress, text.contains("\u{8}") else { return text }
         return text.split(separator: "\n", omittingEmptySubsequences: false).compactMap { line -> String? in
             guard line.contains("\u{8}") else { return String(line) }
@@ -26,7 +26,7 @@ struct ProcessOutput: Sendable {
             return joined.isEmpty ? nil : joined
         }.joined(separator: "\n")
     }
-    var errorText: String { String(decoding: standardError, as: UTF8.self) }
+    var errorText: String { PathText.decode(standardError) }
 
     /// Text useful in an error message: stderr plus the tail of stdout (7zz prints some errors on stdout).
     var diagnostics: String {
@@ -72,6 +72,7 @@ private final class ProcessCanceller: @unchecked Sendable {
         let running = process?.isRunning ?? false
         if running { process?.terminate() }
         lock.unlock()
+        #if !os(Windows)   // there, terminate() cannot be ignored
         if running {
             // Escalate if the child ignores SIGTERM.
             DispatchQueue.global().asyncAfter(deadline: .now() + 3) { [self] in
@@ -79,6 +80,7 @@ private final class ProcessCanceller: @unchecked Sendable {
                 if let p = process, p.isRunning { kill(p.processIdentifier, SIGKILL) }
             }
         }
+        #endif
     }
 }
 

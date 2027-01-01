@@ -18,19 +18,28 @@ struct DirectoryStage: Sendable {
         // Parents first, all owner-writable; the real modes are applied afterwards.
         for path in ordered {
             let full = root.path + "/" + path
+            #if os(Windows)
+            try WindowsFS.makeDirectory(full)
+            #else
             guard mkdir(full, 0o700) == 0 else {
                 throw OptimizerError.toolFailed(command: "mkdir", exitCode: errno, stderr: full)
             }
+            #endif
         }
         // Children first, so that changing a parent never stops us from reaching a child.
         for path in ordered.reversed() {
             guard let info = directories[path] else { continue }
             let full = root.path + "/" + path
+            #if os(Windows)
+            try WindowsFS.setModificationTime(full, seconds: info.mtimeSeconds, nanoseconds: info.mtimeNanoseconds)
+            try WindowsFS.setAttributes(full, info.mode)
+            #else
             var times = [timespec(tv_sec: info.mtimeSeconds, tv_nsec: info.mtimeNanoseconds),
                          timespec(tv_sec: info.mtimeSeconds, tv_nsec: info.mtimeNanoseconds)]
             if utimensat(AT_FDCWD, full, &times, AT_SYMLINK_NOFOLLOW) != 0 || chmod(full, mode_t(info.mode)) != 0 {
                 throw OptimizerError.toolFailed(command: "chmod", exitCode: errno, stderr: full)
             }
+            #endif
         }
         let top = ordered.filter { !$0.contains("/") }
         let list = work.appendingPathComponent("lists/dirs.txt")
@@ -44,12 +53,26 @@ enum FileTree {
     /// Removes `url` even when it contains directories without write permission (which `removeItem` cannot
     /// delete): permissions are restored from the top down first.
     static func forceRemove(_ url: URL) {
+        #if os(Windows)
+        WindowsFS.remove(url.path)
+        #else
         let fm = FileManager.default
         if (try? fm.removeItem(at: url)) != nil { return }
         restoreOwnerAccess(url.path)
         try? fm.removeItem(at: url)
+        #endif
     }
 
+    /// Moves a file, also to another volume. Fails when `destination` exists.
+    static func move(_ source: URL, to destination: URL) throws {
+        #if os(Windows)
+        try WindowsFS.move(from: source.path, to: destination.path)
+        #else
+        try FileManager.default.moveItem(at: source, to: destination)
+        #endif
+    }
+
+    #if !os(Windows)
     /// Flags that stop a file from being deleted (a file locked in Finder has `uchg`).
     static let lockFlags = UInt32(UF_IMMUTABLE | UF_APPEND)
 
@@ -67,4 +90,5 @@ enum FileTree {
         chmod(path, st.st_mode | 0o700)
         for name in (try? TreeScanner.listDirectory(path)) ?? [] { restoreOwnerAccess(path + "/" + name) }
     }
+    #endif
 }

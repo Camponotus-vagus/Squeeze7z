@@ -75,7 +75,7 @@ enum VolumeSet {
             return result
         }
         let ext = url.pathExtension.lowercased()
-        let stem = (name as NSString).deletingPathExtension
+        let stem = NSString(string: name).deletingPathExtension
         if ext == "zip" {
             var parts: [URL] = []
             var i = 1
@@ -102,7 +102,7 @@ enum VolumeSet {
     }
 
     private static func stripArchiveExtension(_ name: String) -> String {
-        let ns = name as NSString
+        let ns = NSString(string: name)
         let ext = ns.pathExtension.lowercased()
         guard !ext.isEmpty, archiveExtensions.contains(ext) else { return name }
         var stem = ns.deletingPathExtension

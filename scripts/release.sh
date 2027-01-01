@@ -1,6 +1,7 @@
 #!/usr/bin/env bash
 # Publishes a release: builds the app from a clean clone of origin/main, signs the zip for Sparkle,
 # creates the GitHub release with the zip, then adds the release to appcast.xml and pushes it.
+# Last, it publishes the Windows update (scripts/publish-windows.sh).
 #
 # Usage: scripts/release.sh VERSION NOTES.md
 #   VERSION must match the default VERSION in scripts/build-app.sh, and origin/main must hold the
@@ -12,7 +13,7 @@ set -euo pipefail
 readonly REPO="Camponotus-vagus/Squeeze7z"
 readonly KEY_ACCOUNT="squeeze7z"
 if [[ $# -ne 2 ]]; then
-    sed -n '2,9p' "${BASH_SOURCE[0]}"
+    sed -n '2,10p' "${BASH_SOURCE[0]}"
     exit 2
 fi
 readonly VERSION="$1"
@@ -73,3 +74,10 @@ git add appcast.xml
 git commit -q -m "Publish ${VERSION} in the appcast"
 git push -q origin main
 log "Done: v${VERSION}"
+
+log "Publishing the Windows update"
+if ! scripts/publish-windows.sh "${VERSION}" "${NOTES}"; then
+    echo "The Mac release v${VERSION} is published; the Windows update is not in appcast-windows.xml yet." >&2
+    echo "Once the cause is fixed, run: scripts/publish-windows.sh ${VERSION} \"${NOTES}\"" >&2
+    exit 1
+fi

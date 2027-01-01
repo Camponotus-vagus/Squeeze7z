@@ -14,7 +14,7 @@ enum ListFile {
     /// It trims each line and strips one pair of surrounding quotes, so every path is wrapped in a pair
     /// of its own: that keeps leading and trailing spaces and names that start and end with a quote.
     static func write(_ paths: [String], to url: URL) throws {
-        let text = paths.map { "\"\($0)\"" }.joined(separator: "\n") + "\n"
+        let text = paths.map { "\"\(PathText.forTool($0))\"" }.joined(separator: "\n") + "\n"
         try text.write(to: url, atomically: false, encoding: .utf8)
     }
 }

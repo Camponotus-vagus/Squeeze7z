@@ -1,0 +1,181 @@
+# Tests and packages Squeeze7z for Windows, and checks that the Mac tests still pass.
+# A published release, or a manual run with a tag, also uploads the installer and the zip to that release.
+# A manual run builds the branch it is started from; the tag only names the version and the release.
+name: Windows
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release to upload the Windows build to (for example v1.2.3)
+        required: false
+        type: string
+  release:
+    types: [published]
+
+permissions:
+  contents: read
+
+jobs:
+  windows:
+    runs-on: windows-2025 # build 26100: the installer needs Windows 11 (22000) or later
+    timeout-minutes: 90
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+    defaults:
+      run:
+        shell: pwsh
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Install Swift 6.4.4
+        run: |
+          $ProgressPreference = 'SilentlyContinue'
+          $installer = Join-Path $env:RUNNER_TEMP 'swift-installer.exe'
+          curl.exe -fsSL --retry 3 -o $installer https://download.swift.org/swift-6.4.4-release/windows10/swift-6.4.4-RELEASE/swift-6.4.4-RELEASE-windows10.exe
+          if ($LASTEXITCODE -ne 0) { Write-Host "::error::download of Swift failed (curl exit $LASTEXITCODE)"; exit 1 }
+          $process = Start-Process -FilePath $installer -ArgumentList '/quiet', '/norestart' -Wait -PassThru
+          if ($process.ExitCode -ne 0 -and $process.ExitCode -ne 3010) {
+            Write-Host "::error::the Swift installer failed with exit code $($process.ExitCode)"; exit 1
+          }
+          $current = $env:Path -split ';'
+          $installed = (([Environment]::GetEnvironmentVariable('Path', 'Machine'), [Environment]::GetEnvironmentVariable('Path', 'User')) -join ';') -split ';'
+          $installed | Where-Object { $_ -and ($current -notcontains $_) } | Select-Object -Unique |
+            ForEach-Object { Write-Host "PATH += $_"; Add-Content -Path $env:GITHUB_PATH -Value $_ }
+          $sdk = [Environment]::GetEnvironmentVariable('SDKROOT', 'User')
+          if (-not $sdk) { $sdk = [Environment]::GetEnvironmentVariable('SDKROOT', 'Machine') }
+          if (-not $sdk) { Write-Host '::error::the Swift installer did not set SDKROOT'; exit 1 }
+          Add-Content -Path $env:GITHUB_ENV -Value "SDKROOT=$sdk"
+
+      - uses: actions/setup-dotnet@v6
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Install Inno Setup if missing
+        run: |
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) {
+            choco install innosetup -y --no-progress
+            if ($LASTEXITCODE -ne 0) { Write-Host "::error::choco install innosetup failed ($LASTEXITCODE)"; exit 1 }
+          }
+
+      - name: Fetch 7-Zip
+        run: windows\scripts\fetch-7zip.ps1
+
+      - name: Test
+        run: |
+          [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+          swift --version
+          $env:SQUEEZE7Z_7ZZ = Join-Path $PWD 'Vendor\7zip-windows\7z.exe'
+          swift test 2>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath test.log
+          if ($LASTEXITCODE -ne 0) {
+            windows\scripts\annotate.ps1 -Title 'swift test' -LogFile test.log
+            exit 1
+          }
+
+      - name: Build
+        run: |
+          [Console]::OutputEncoding = New-Object System.Text.UTF8Encoding $false
+          $version = @{}
+          if ($env:RELEASE_TAG) { $version.Version = $env:RELEASE_TAG -replace '^v', '' }
+          try {
+            windows\scripts\build.ps1 @version *>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath build.log
+          } catch {
+            $_ | Out-String | Tee-Object -FilePath build.log -Append
+            windows\scripts\annotate.ps1 -Title 'build.ps1' -LogFile build.log
+            exit 1
+          }
+
+      - name: Smoke test
+        run: |
+          try {
+            windows\scripts\smoke-test.ps1 *>&1 | ForEach-Object { "$_" } | Tee-Object -FilePath smoke.log
+          } catch {
+            $_ | Out-String | Tee-Object -FilePath smoke.log -Append
+            windows\scripts\annotate.ps1 -Title 'smoke test' -LogFile smoke.log
+            exit 1
+          }
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-packages
+          path: |
+            build/windows/*-Setup.exe
+            build/windows/*-windows-x64.zip
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ !cancelled() }}
+        with:
+          name: windows-screenshot
+          path: build/windows/screenshot.png
+          if-no-files-found: ignore
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: windows-logs
+          path: |
+            test.log
+            build.log
+            smoke.log
+            build/windows/setup.log
+            build/windows/setup-update.log
+          if-no-files-found: ignore
+
+  macos:
+    runs-on: macos-26
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Test with the newest Xcode
+        run: |
+          xcode="$(ls -d /Applications/Xcode*.app | sort -V | tail -n 1)"
+          echo "Using ${xcode}"
+          export DEVELOPER_DIR="${xcode}/Contents/Developer"
+          swift --version
+          if ! swift test 2>&1 | tee test.log; then
+              text="$( { grep -E 'error:|failed|recorded an issue' test.log | head -n 30; echo '--- last lines ---'; tail -n 12 test.log; } \
+                  | cut -c1-300 | head -c 6000 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
+              echo "::error title=swift test (macOS)::${text}"
+              exit 1
+          fi
+        shell: bash
+
+      - uses: actions/upload-artifact@v7
+        if: ${{ failure() }}
+        with:
+          name: macos-logs
+          path: test.log
+          if-no-files-found: ignore
+
+  publish:
+    if: ${{ github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.tag != '') }}
+    needs: windows
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: windows-packages
+          path: packages
+
+      - name: Upload to the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          shopt -s nullglob
+          setup=(packages/*-Setup.exe)
+          zip=(packages/*-windows-x64.zip)
+          if [[ ${#setup[@]} -ne 1 || ${#zip[@]} -ne 1 ]]; then
+              echo "::error::expected one installer and one zip"
+              exit 1
+          fi
+          gh release upload "${RELEASE_TAG}" "${setup[0]}" "${zip[0]}" --clobber

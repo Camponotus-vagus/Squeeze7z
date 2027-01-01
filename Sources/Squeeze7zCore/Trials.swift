@@ -62,13 +62,17 @@ struct Job: Sendable {
 
     func addArguments(archive: URL, list: URL, spec: MethodSpec, filtersOff: Bool, threads: [String]) -> [String] {
         ["a"] + SevenZipTool.quietSwitches + commonAddSwitches + (filtersOff ? ["-mf=off"] : []) + threads
-            + spec.arguments + [archive.path, "@" + list.path]
+            + spec.arguments + [archive.nativePath, "@" + list.nativePath]
     }
 
     func log(_ s: String) { emit(.log(s)) }
 
     static func fileSize(_ url: URL) -> Int64 {
-        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
+        #if os(Windows)
+        return (try? WindowsFS.status(url.path))?.size ?? 0
+        #else
+        return ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? 0
+        #endif
     }
 
     // MARK: Bounded concurrency
@@ -293,7 +297,7 @@ struct Job: Sendable {
     /// `7zz t` plus a listing comparison against the extracted tree (paths, sizes, CRC32).
     func verify(archive: URL, snapshot: TreeSnapshot) async throws {
         do {
-            try await tool.runChecked(["t"] + SevenZipTool.quietSwitches + ["-spd", archive.path],
+            try await tool.runChecked(["t"] + SevenZipTool.quietSwitches + ["-spd", archive.nativePath],
                                       progress: progressHandler(ProgressPlan(step: .verifying, files: snapshot.files.count)))
         } catch let OptimizerError.toolFailed(_, code, stderr) {
             throw OptimizerError.verificationFailed("7zz t failed (\(code)): \(stderr)")

@@ -4,6 +4,7 @@ import Foundation
 /// every directory with its mode and modification time, and the directories that contain nothing.
 struct TreeSnapshot: Sendable {
     struct DirectoryInfo: Sendable, Equatable {
+        /// Unix permission bits; on Windows the read-only, hidden and system attributes.
         var mode: UInt16
         var mtimeSeconds: Int
         var mtimeNanoseconds: Int
@@ -25,7 +26,9 @@ struct TreeSnapshot: Sendable {
     /// modes on disk are not the stored ones. Where the source listing shows a Unix mode it wins. A mode
     /// without owner read and search access is left as extracted: the mirror that stores directories
     /// has to stay readable for 7zz. Modification times come out of the extraction intact and stay.
+    /// On Windows nothing changes: folders there have attributes, not modes.
     mutating func adoptDirectoryModes(from listing: ArchiveListing) {
+        #if !os(Windows)
         var stored: [String: UInt16] = [:]
         for entry in listing.entries where entry.isDirectory {
             if let mode = entry.unixMode, mode & 0o500 == 0o500 { stored[SourceChecks.key(entry.path)] = mode }
@@ -34,6 +37,7 @@ struct TreeSnapshot: Sendable {
         for path in Array(directories.keys) {
             if let mode = stored[SourceChecks.key(path)] { directories[path]?.mode = mode }
         }
+        #endif
     }
 }
 
@@ -63,10 +67,12 @@ enum TreeScanner {
                 let url = root.appendingPathComponent(item.path)
                 group.addTask {
                     if Task.isCancelled { throw OptimizerError.cancelled }
+                    #if !os(Windows)   // no links get this far there
                     if item.isSymlink {
                         let r = try CRC32.checksumOfLinkTarget(at: url)
                         return (item.path, .init(size: r.size, crc: r.crc, isSymlink: true))
                     }
+                    #endif
                     let crc = try CRC32.checksum(of: url) {
                         if Task.isCancelled { throw OptimizerError.cancelled }
                     }
@@ -88,6 +94,13 @@ enum TreeScanner {
 
     /// Names in a directory, read with `readdir` so that nothing is hidden: `FileManager` omits AppleDouble
     /// style names (`._x`), which are ordinary files as far as the archive is concerned.
+    #if os(Windows)
+    static func listDirectory(_ path: String) throws -> [String] {
+        do { return try WindowsFS.list(path) } catch let error as WindowsError {
+            throw OptimizerError.unreadable("\(path) (\(error.message))")
+        }
+    }
+    #else
     static func listDirectory(_ path: String) throws -> [String] {
         guard let dir = opendir(path) else { throw unreadable(path, code: errno) }
         defer { closedir(dir) }
@@ -107,6 +120,7 @@ enum TreeScanner {
     private static func unreadable(_ path: String, code: Int32) -> OptimizerError {
         .unreadable("\(path) (\(String(cString: strerror(code))))")
     }
+    #endif
 
     private static func walk(root: String, relative: String, items: inout [Item], emptyDirs: inout [String],
                              directories: inout [String: TreeSnapshot.DirectoryInfo]) throws {
@@ -114,6 +128,26 @@ enum TreeScanner {
         let dirPath = relative.isEmpty ? root : root + "/" + relative
         let names = try listDirectory(dirPath)
         var counted = 0
+        #if os(Windows)
+        for name in names {
+            let rel = relative.isEmpty ? name : relative + "/" + name
+            let status: WindowsFS.Status
+            do { status = try WindowsFS.status(root + "/" + rel) } catch let error as WindowsError {
+                throw OptimizerError.unreadable("\(rel) (\(error.message))")
+            }
+            counted += 1
+            switch status.kind {
+            case .directory:
+                directories[rel] = .init(mode: status.keptAttributes, mtimeSeconds: status.seconds,
+                                         mtimeNanoseconds: status.nanoseconds)
+                try walk(root: root, relative: rel, items: &items, emptyDirs: &emptyDirs, directories: &directories)
+            case .file:
+                items.append(Item(path: rel, size: status.size, isSymlink: false))
+            case .link:
+                throw OptimizerError.notAnArchive(SourceChecks.linkRefusal(rel))
+            }
+        }
+        #else
         for name in names {
             let rel = relative.isEmpty ? name : relative + "/" + name
             let full = root + "/" + rel
@@ -137,6 +171,7 @@ enum TreeScanner {
                 continue
             }
         }
+        #endif
         if counted == 0 && !relative.isEmpty { emptyDirs.append(relative) }
     }
 }

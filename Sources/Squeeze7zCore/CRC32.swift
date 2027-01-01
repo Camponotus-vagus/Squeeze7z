@@ -65,6 +65,18 @@ public struct CRC32: Sendable {
     }
 
     /// Streaming checksum of a file. `checkCancellation` is called between chunks and may throw to abort.
+    #if os(Windows)
+    static func checksum(of url: URL, checkCancellation: (() throws -> Void)?) throws -> UInt32 {
+        var crc = CRC32()
+        var counter = 0
+        try WindowsFS.read(url.path) { chunk in
+            crc.update(chunk)
+            counter += 1
+            if counter % 16 == 0 { try checkCancellation?() }
+        }
+        return crc.value
+    }
+    #else
     static func checksum(of url: URL, checkCancellation: (() throws -> Void)?) throws -> UInt32 {
         let fd = open(url.path, O_RDONLY)
         guard fd >= 0 else {
@@ -89,7 +101,9 @@ public struct CRC32: Sendable {
         }
         return crc.value
     }
+    #endif
 
+    #if !os(Windows)
     /// CRC of a symbolic link: 7-Zip stores the target path bytes as the entry data.
     static func checksumOfLinkTarget(at url: URL) throws -> (crc: UInt32, size: Int64) {
         var buf = [UInt8](repeating: 0, count: Int(PATH_MAX) + 1)
@@ -100,4 +114,5 @@ public struct CRC32: Sendable {
         let data = Data(buf[0..<n])
         return (checksum(data), Int64(n))
     }
+    #endif
 }
