@@ -160,7 +160,10 @@ if ($finished -and $process.ExitCode -eq 0) {
     # A crash of the app leaves its reason in the Application event log.
     $events = Get-WinEvent -FilterHashtable @{ LogName = 'Application'; StartTime = $started; Level = 1, 2 } `
         -ErrorAction SilentlyContinue | Select-Object -First 3 | ForEach-Object { $_.Message }
-    throw "the app failed: $what`n$($events -join "`n")"
+    $crash = Join-Path $env:LOCALAPPDATA 'Squeeze7z\crash.log'
+    $reason = ''
+    if (Test-Path -LiteralPath $crash) { $reason = (Get-Content -LiteralPath $crash -Tail 15) -join "`n" }
+    throw "the app failed: $what`n$reason`n$($events -join "`n")"
 }
 
 Write-Host '==> Silent update with relaunch'

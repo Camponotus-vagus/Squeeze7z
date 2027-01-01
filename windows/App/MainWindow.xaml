@@ -1,0 +1,418 @@
+<?xml version="1.0" encoding="utf-8"?>
+<Window
+    x:Class="Squeeze7z.MainWindow"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Squeeze7z"
+    Title="Squeeze7z">
+    <Window.SystemBackdrop>
+        <MicaBackdrop />
+    </Window.SystemBackdrop>
+
+    <Grid
+        x:Name="Root"
+        AllowDrop="True"
+        Background="Transparent"
+        DragLeave="Root_DragLeave"
+        DragOver="Root_DragOver"
+        Drop="Root_Drop"
+        Loaded="Root_Loaded">
+        <Grid.RowDefinitions>
+            <RowDefinition Height="48" />
+            <RowDefinition Height="*" />
+        </Grid.RowDefinitions>
+
+        <!-- Title bar. The back button is outside the part that drags the window. -->
+        <Grid>
+            <Grid.ColumnDefinitions>
+                <ColumnDefinition Width="Auto" />
+                <ColumnDefinition Width="*" />
+            </Grid.ColumnDefinitions>
+            <Button
+                x:Name="BackButton"
+                Width="40"
+                Height="36"
+                Margin="4,0,0,0"
+                Padding="0"
+                AutomationProperties.Name="Back to the queue"
+                Click="Back_Click"
+                Style="{ThemeResource SubtleButtonStyle}"
+                ToolTipService.ToolTip="Back to the queue"
+                Visibility="Collapsed">
+                <FontIcon FontSize="14" Glyph="&#xE72B;" />
+                <Button.KeyboardAccelerators>
+                    <KeyboardAccelerator Key="Left" Modifiers="Menu" />
+                </Button.KeyboardAccelerators>
+            </Button>
+            <StackPanel
+                x:Name="AppTitleBar"
+                Grid.Column="1"
+                Padding="16,0,0,0"
+                HorizontalAlignment="Stretch"
+                Background="Transparent"
+                Orientation="Horizontal"
+                Spacing="12">
+                <Image
+                    x:Name="TitleIcon"
+                    Width="18"
+                    Height="18"
+                    VerticalAlignment="Center" />
+                <TextBlock
+                    x:Name="TitleText"
+                    VerticalAlignment="Center"
+                    Style="{StaticResource CaptionTextBlockStyle}"
+                    Text="Squeeze7z" />
+            </StackPanel>
+        </Grid>
+
+        <!-- Queue -->
+        <Grid x:Name="QueueView" Grid.Row="1" Padding="16,4,16,12" RowSpacing="12">
+            <Grid.RowDefinitions>
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="Auto" />
+                <RowDefinition Height="*" />
+                <RowDefinition Height="Auto" />
+            </Grid.RowDefinitions>
+
+            <Grid>
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="8">
+                    <Button
+                        x:Name="StartButton"
+                        AutomationProperties.Name="Start"
+                        Click="Start_Click"
+                        Style="{ThemeResource AccentButtonStyle}"
+                        ToolTipService.ToolTip="Start the queue (Ctrl+R)">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontSize="14" Glyph="&#xE768;" />
+                            <TextBlock Text="Start" />
+                        </StackPanel>
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="R" Modifiers="Control" />
+                        </Button.KeyboardAccelerators>
+                    </Button>
+                    <Button
+                        x:Name="StopButton"
+                        AutomationProperties.Name="Stop"
+                        Click="Stop_Click"
+                        ToolTipService.ToolTip="Stop the running job and the queue">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontSize="14" Glyph="&#xE71A;" />
+                            <TextBlock Text="Stop" />
+                        </StackPanel>
+                    </Button>
+                    <Border Width="1" Margin="4,4" Background="{ThemeResource DividerStrokeColorDefaultBrush}" />
+                    <Button
+                        AutomationProperties.Name="Add files"
+                        Click="AddFiles_Click"
+                        ToolTipService.ToolTip="Add archives (Ctrl+O)">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontSize="14" Glyph="&#xE710;" />
+                            <TextBlock Text="Add files" />
+                        </StackPanel>
+                        <Button.KeyboardAccelerators>
+                            <KeyboardAccelerator Key="O" Modifiers="Control" />
+                        </Button.KeyboardAccelerators>
+                    </Button>
+                    <Button
+                        AutomationProperties.Name="Add folder"
+                        Click="AddFolder_Click"
+                        ToolTipService.ToolTip="Add a folder">
+                        <StackPanel Orientation="Horizontal" Spacing="8">
+                            <FontIcon FontSize="14" Glyph="&#xE8F4;" />
+                            <TextBlock Text="Add folder" />
+                        </StackPanel>
+                    </Button>
+                </StackPanel>
+                <StackPanel Grid.Column="1" Orientation="Horizontal" Spacing="8">
+                    <ComboBox
+                        x:Name="ModeBox"
+                        Width="130"
+                        AutomationProperties.Name="Mode"
+                        SelectionChanged="ModeBox_SelectionChanged"
+                        ToolTipService.ToolTip="Optimization mode. Applies to jobs started afterwards." />
+                    <Button
+                        x:Name="ClearButton"
+                        Click="Clear_Click"
+                        Content="Clear finished"
+                        ToolTipService.ToolTip="Remove finished jobs from the list" />
+                    <Button
+                        AutomationProperties.Name="Settings"
+                        Click="Settings_Click"
+                        ToolTipService.ToolTip="Settings">
+                        <FontIcon FontSize="16" Glyph="&#xE713;" />
+                    </Button>
+                </StackPanel>
+            </Grid>
+
+            <StackPanel Grid.Row="1" Spacing="8">
+                <InfoBar
+                    x:Name="EngineBar"
+                    Title="Compression engine not found"
+                    IsClosable="False"
+                    Message="Some files of Squeeze7z are missing, so nothing can be compressed. Reinstall the app."
+                    Severity="Error" />
+                <InfoBar
+                    x:Name="BackupBar"
+                    Title="Keep backups; verify results"
+                    IsClosable="False"
+                    Message="Every new archive is tested and compared file by file before it is kept, but keep a copy of important originals, especially when using “Replace original”."
+                    Severity="Warning">
+                    <InfoBar.ActionButton>
+                        <Button Click="BackupGotIt_Click" Content="Got it" />
+                    </InfoBar.ActionButton>
+                </InfoBar>
+                <InfoBar x:Name="NoticeBar" Severity="Informational" />
+            </StackPanel>
+
+            <!-- Empty state -->
+            <StackPanel
+                x:Name="EmptyView"
+                Grid.Row="2"
+                MaxWidth="520"
+                HorizontalAlignment="Center"
+                VerticalAlignment="Center"
+                Spacing="12">
+                <FontIcon
+                    AutomationProperties.AccessibilityView="Raw"
+                    FontSize="64"
+                    Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                    Glyph="&#xE896;" />
+                <TextBlock
+                    HorizontalAlignment="Center"
+                    Style="{StaticResource SubtitleTextBlockStyle}"
+                    Text="Drop archives or folders here" />
+                <TextBlock
+                    HorizontalTextAlignment="Center"
+                    Style="{StaticResource SecondaryTextStyle}"
+                    Text="Squeeze7z repacks 7z, zip, rar and other archives into a standard 7z, choosing the best compression method for each file type. The result is kept only if it is smaller." />
+                <TextBlock
+                    x:Name="FolderHint"
+                    HorizontalTextAlignment="Center"
+                    Style="{StaticResource HintTextStyle}" />
+            </StackPanel>
+
+            <!-- List: the header and the rows share the same column widths and side padding. -->
+            <Border x:Name="ListCard" Grid.Row="2" Padding="0" Style="{StaticResource CardStyle}">
+                <Grid>
+                    <Grid.RowDefinitions>
+                        <RowDefinition Height="36" />
+                        <RowDefinition Height="*" />
+                    </Grid.RowDefinitions>
+                    <Grid
+                        Padding="16,0"
+                        BorderBrush="{ThemeResource DividerStrokeColorDefaultBrush}"
+                        BorderThickness="0,0,0,1"
+                        ColumnSpacing="12">
+                        <Grid.ColumnDefinitions>
+                            <ColumnDefinition Width="*" />
+                            <ColumnDefinition Width="64" />
+                            <ColumnDefinition Width="76" />
+                            <ColumnDefinition Width="76" />
+                            <ColumnDefinition Width="128" />
+                            <ColumnDefinition Width="72" />
+                            <ColumnDefinition Width="264" />
+                        </Grid.ColumnDefinitions>
+                        <TextBlock Style="{StaticResource SecondaryCellTextStyle}" Text="Name" />
+                        <TextBlock Grid.Column="1" Style="{StaticResource SecondaryCellTextStyle}" Text="Format" />
+                        <TextBlock Grid.Column="2" HorizontalAlignment="Right" Style="{StaticResource SecondaryCellTextStyle}" Text="Original" />
+                        <TextBlock Grid.Column="3" HorizontalAlignment="Right" Style="{StaticResource SecondaryCellTextStyle}" Text="Optimized" />
+                        <TextBlock Grid.Column="4" HorizontalAlignment="Right" Style="{StaticResource SecondaryCellTextStyle}" Text="Saved" />
+                        <TextBlock Grid.Column="5" HorizontalAlignment="Right" Style="{StaticResource SecondaryCellTextStyle}" Text="Time" />
+                        <TextBlock Grid.Column="6" Style="{StaticResource SecondaryCellTextStyle}" Text="Status" />
+                    </Grid>
+
+                    <ListView
+                        x:Name="JobList"
+                        Grid.Row="1"
+                        AutomationProperties.Name="Queue"
+                        ContextRequested="JobList_ContextRequested"
+                        DoubleTapped="JobList_DoubleTapped"
+                        PreviewKeyDown="JobList_PreviewKeyDown"
+                        SelectionMode="Extended">
+                        <ListView.ItemContainerStyle>
+                            <Style BasedOn="{StaticResource DefaultListViewItemStyle}" TargetType="ListViewItem">
+                                <Setter Property="HorizontalContentAlignment" Value="Stretch" />
+                                <Setter Property="Padding" Value="16,0" />
+                                <Setter Property="MinHeight" Value="48" />
+                            </Style>
+                        </ListView.ItemContainerStyle>
+                        <ListView.ItemTemplate>
+                            <DataTemplate x:DataType="local:Job">
+                                <Grid
+                                    AutomationProperties.Name="{x:Bind AccessibleName, Mode=OneWay}"
+                                    Background="Transparent"
+                                    ColumnSpacing="12">
+                                    <Grid.ColumnDefinitions>
+                                        <ColumnDefinition Width="*" />
+                                        <ColumnDefinition Width="64" />
+                                        <ColumnDefinition Width="76" />
+                                        <ColumnDefinition Width="76" />
+                                        <ColumnDefinition Width="128" />
+                                        <ColumnDefinition Width="72" />
+                                        <ColumnDefinition Width="264" />
+                                    </Grid.ColumnDefinitions>
+
+                                    <Grid ColumnSpacing="10" ToolTipService.ToolTip="{x:Bind FilePath}">
+                                        <Grid.ColumnDefinitions>
+                                            <ColumnDefinition Width="Auto" />
+                                            <ColumnDefinition Width="*" />
+                                        </Grid.ColumnDefinitions>
+                                        <FontIcon
+                                            FontSize="16"
+                                            Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                            Glyph="{x:Bind Glyph}" />
+                                        <StackPanel Grid.Column="1" VerticalAlignment="Center">
+                                            <TextBlock Style="{StaticResource CellTextStyle}" Text="{x:Bind Name}" />
+                                            <TextBlock
+                                                FontSize="12"
+                                                Style="{StaticResource SecondaryCellTextStyle}"
+                                                Text="{x:Bind CurrentFile, Mode=OneWay}"
+                                                Visibility="{x:Bind HasCurrentFile, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Grid>
+                                    <TextBlock
+                                        Grid.Column="1"
+                                        Style="{StaticResource SecondaryCellTextStyle}"
+                                        Text="{x:Bind Format, Mode=OneWay}" />
+                                    <TextBlock
+                                        Grid.Column="2"
+                                        HorizontalAlignment="Right"
+                                        Style="{StaticResource CellTextStyle}"
+                                        Text="{x:Bind OriginalText, Mode=OneWay}" />
+                                    <TextBlock
+                                        Grid.Column="3"
+                                        HorizontalAlignment="Right"
+                                        Style="{StaticResource CellTextStyle}"
+                                        Text="{x:Bind OptimizedText, Mode=OneWay}" />
+                                    <TextBlock
+                                        Grid.Column="4"
+                                        HorizontalAlignment="Right"
+                                        Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                        Style="{StaticResource CellTextStyle}"
+                                        Text="{x:Bind SavedText, Mode=OneWay}" />
+                                    <TextBlock
+                                        Grid.Column="4"
+                                        HorizontalAlignment="Right"
+                                        Style="{StaticResource SecondaryCellTextStyle}"
+                                        Text="{x:Bind EstimateText, Mode=OneWay}" />
+                                    <TextBlock
+                                        Grid.Column="5"
+                                        HorizontalAlignment="Right"
+                                        Style="{StaticResource CellTextStyle}"
+                                        Text="{x:Bind TimeText, Mode=OneWay}" />
+
+                                    <Grid
+                                        Grid.Column="6"
+                                        Background="Transparent"
+                                        ToolTipService.ToolTip="{x:Bind StatusHelp, Mode=OneWay}">
+                                        <Grid
+                                            VerticalAlignment="Center"
+                                            ColumnSpacing="8"
+                                            Visibility="{x:Bind IsNotRunning, Mode=OneWay}">
+                                            <Grid.ColumnDefinitions>
+                                                <ColumnDefinition Width="Auto" />
+                                                <ColumnDefinition Width="*" />
+                                            </Grid.ColumnDefinitions>
+                                            <FontIcon
+                                                FontSize="14"
+                                                Foreground="{ThemeResource SystemFillColorSuccessBrush}"
+                                                Glyph="&#xE930;"
+                                                Visibility="{x:Bind IsDone, Mode=OneWay}" />
+                                            <FontIcon
+                                                FontSize="14"
+                                                Foreground="{ThemeResource SystemFillColorCriticalBrush}"
+                                                Glyph="&#xE783;"
+                                                Visibility="{x:Bind IsFailed, Mode=OneWay}" />
+                                            <FontIcon
+                                                FontSize="14"
+                                                Foreground="{ThemeResource TextFillColorSecondaryBrush}"
+                                                Glyph="{x:Bind NeutralGlyph, Mode=OneWay}"
+                                                Visibility="{x:Bind IsNeutral, Mode=OneWay}" />
+                                            <TextBlock
+                                                Grid.Column="1"
+                                                Style="{StaticResource CellTextStyle}"
+                                                Text="{x:Bind StatusText, Mode=OneWay}" />
+                                        </Grid>
+                                        <StackPanel
+                                            VerticalAlignment="Center"
+                                            Spacing="3"
+                                            Visibility="{x:Bind IsRunning, Mode=OneWay}">
+                                            <Grid ColumnSpacing="8">
+                                                <Grid.ColumnDefinitions>
+                                                    <ColumnDefinition Width="70" />
+                                                    <ColumnDefinition Width="*" />
+                                                </Grid.ColumnDefinitions>
+                                                <ProgressBar
+                                                    VerticalAlignment="Center"
+                                                    AutomationProperties.Name="Progress"
+                                                    IsIndeterminate="{x:Bind IsIndeterminate, Mode=OneWay}"
+                                                    Maximum="1"
+                                                    Value="{x:Bind Progress, Mode=OneWay}" />
+                                                <TextBlock
+                                                    Grid.Column="1"
+                                                    Style="{StaticResource CellTextStyle}"
+                                                    Text="{x:Bind StatusText, Mode=OneWay}" />
+                                            </Grid>
+                                            <TextBlock
+                                                FontSize="12"
+                                                Style="{StaticResource SecondaryCellTextStyle}"
+                                                Text="{x:Bind DetailText, Mode=OneWay}" />
+                                        </StackPanel>
+                                    </Grid>
+                                </Grid>
+                            </DataTemplate>
+                        </ListView.ItemTemplate>
+                    </ListView>
+                </Grid>
+            </Border>
+
+            <!-- Footer -->
+            <Grid Grid.Row="3" MinHeight="20">
+                <Grid.ColumnDefinitions>
+                    <ColumnDefinition Width="*" />
+                    <ColumnDefinition Width="Auto" />
+                </Grid.ColumnDefinitions>
+                <StackPanel Orientation="Horizontal" Spacing="24">
+                    <TextBlock x:Name="QueueStat" Style="{StaticResource SecondaryCellTextStyle}" />
+                    <TextBlock x:Name="OptimizedStat" Style="{StaticResource SecondaryCellTextStyle}" />
+                    <TextBlock x:Name="SavedStat" Style="{StaticResource SecondaryCellTextStyle}" />
+                </StackPanel>
+                <StackPanel
+                    x:Name="ActivityPanel"
+                    Grid.Column="1"
+                    Orientation="Horizontal"
+                    Spacing="8">
+                    <ProgressRing Width="16" Height="16" AutomationProperties.Name="Working" />
+                    <TextBlock x:Name="ActivityText" Style="{StaticResource SecondaryCellTextStyle}" />
+                </StackPanel>
+            </Grid>
+        </Grid>
+
+        <!-- Settings, filled when it is opened. -->
+        <ScrollViewer x:Name="SettingsHost" Grid.Row="1" Visibility="Collapsed" />
+
+        <!-- Shown while files are dragged over the window. -->
+        <Grid
+            x:Name="DropOverlay"
+            Grid.RowSpan="2"
+            Margin="8"
+            IsHitTestVisible="False"
+            Visibility="Collapsed">
+            <Rectangle
+                Fill="{ThemeResource AccentFillColorDefaultBrush}"
+                Opacity="0.08"
+                RadiusX="8"
+                RadiusY="8" />
+            <Rectangle
+                RadiusX="8"
+                RadiusY="8"
+                Stroke="{ThemeResource AccentFillColorDefaultBrush}"
+                StrokeDashArray="4,3"
+                StrokeThickness="2" />
+        </Grid>
+    </Grid>
+</Window>

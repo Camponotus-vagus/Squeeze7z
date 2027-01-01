@@ -1,0 +1,90 @@
+<?xml version="1.0" encoding="utf-8"?>
+<ContentDialog
+    x:Class="Squeeze7z.ReportDialog"
+    xmlns="http://schemas.microsoft.com/winfx/2006/xaml/presentation"
+    xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+    xmlns:local="using:Squeeze7z"
+    CloseButtonText="Close"
+    DefaultButton="Close"
+    PrimaryButtonClick="CopyLog_Click"
+    PrimaryButtonText="Copy log"
+    SecondaryButtonClick="Show_Click"
+    SecondaryButtonText="Show in Explorer"
+    Style="{ThemeResource DefaultContentDialogStyle}">
+    <ContentDialog.Resources>
+        <x:Double x:Key="ContentDialogMaxWidth">820</x:Double>
+    </ContentDialog.Resources>
+
+    <ScrollViewer Padding="0,0,16,0">
+        <StackPanel Width="700" Spacing="16">
+            <InfoBar
+                IsClosable="False"
+                IsOpen="{x:Bind Job.IsFailed}"
+                Message="{x:Bind Job.ErrorMessage}"
+                Severity="Error" />
+
+            <ItemsControl ItemsSource="{x:Bind Summary}">
+                <ItemsControl.ItemTemplate>
+                    <DataTemplate x:DataType="local:ReportRow">
+                        <Grid Padding="0,3" ColumnSpacing="16">
+                            <Grid.ColumnDefinitions>
+                                <ColumnDefinition Width="110" />
+                                <ColumnDefinition Width="*" />
+                            </Grid.ColumnDefinitions>
+                            <TextBlock Style="{StaticResource SecondaryTextStyle}" Text="{x:Bind Label}" />
+                            <TextBlock
+                                Grid.Column="1"
+                                IsTextSelectionEnabled="True"
+                                Text="{x:Bind Value}"
+                                TextWrapping="Wrap" />
+                        </Grid>
+                    </DataTemplate>
+                </ItemsControl.ItemTemplate>
+            </ItemsControl>
+
+            <StackPanel Spacing="4" Visibility="{x:Bind HasGroups}">
+                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="File groups" />
+                <ItemsControl ItemsSource="{x:Bind Groups}">
+                    <ItemsControl.ItemTemplate>
+                        <DataTemplate x:DataType="local:GroupRow">
+                            <Grid Padding="0,4" ColumnSpacing="16">
+                                <Grid.ColumnDefinitions>
+                                    <ColumnDefinition Width="110" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="90" />
+                                    <ColumnDefinition Width="80" />
+                                    <ColumnDefinition Width="*" />
+                                </Grid.ColumnDefinitions>
+                                <TextBlock Style="{StaticResource CellTextStyle}" Text="{x:Bind Title}" />
+                                <TextBlock Grid.Column="1" Style="{StaticResource SecondaryCellTextStyle}" Text="{x:Bind Category}" />
+                                <TextBlock Grid.Column="2" HorizontalAlignment="Right" Style="{StaticResource CellTextStyle}" Text="{x:Bind Files}" />
+                                <TextBlock Grid.Column="3" HorizontalAlignment="Right" Style="{StaticResource CellTextStyle}" Text="{x:Bind Size}" />
+                                <TextBlock
+                                    Grid.Column="4"
+                                    Style="{StaticResource CellTextStyle}"
+                                    Text="{x:Bind Method}"
+                                    ToolTipService.ToolTip="{x:Bind Method}" />
+                            </Grid>
+                        </DataTemplate>
+                    </ItemsControl.ItemTemplate>
+                </ItemsControl>
+            </StackPanel>
+
+            <StackPanel Spacing="4">
+                <TextBlock Style="{StaticResource BodyStrongTextBlockStyle}" Text="{x:Bind LogTitle}" />
+                <TextBox
+                    Height="200"
+                    AcceptsReturn="True"
+                    AutomationProperties.Name="Log"
+                    FontFamily="Consolas"
+                    FontSize="12"
+                    IsReadOnly="True"
+                    IsSpellCheckEnabled="False"
+                    ScrollViewer.HorizontalScrollBarVisibility="Auto"
+                    ScrollViewer.VerticalScrollBarVisibility="Auto"
+                    Text="{x:Bind LogText}"
+                    TextWrapping="NoWrap" />
+            </StackPanel>
+        </StackPanel>
+    </ScrollViewer>
+</ContentDialog>

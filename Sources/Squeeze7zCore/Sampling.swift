@@ -93,7 +93,7 @@ enum Sampling {
     static func copyHead(of source: URL, bytes: Int64, to destination: URL) throws {
         let reader = try FileHandle(forReadingFrom: source)
         defer { try? reader.close() }
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: destination.path, contents: nil)
         let writer = try FileHandle(forWritingTo: destination)
         defer { try? writer.close() }
         var remaining = bytes
