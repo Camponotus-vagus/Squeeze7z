@@ -41,8 +41,8 @@ struct MediaBlock: Sendable {
                                   physicalMemory: physicalMemory, compressible: compressible) else { return nil }
         let list = job.listsDir.appendingPathComponent("media.txt")
         try ListFile.write(files, to: list)
-        job.log(String(format: "Media probe: %.2f%% saved on a sample, %@", saving * 100,
-                       compressible ? "few large chunks" : "one chunk per two cores"))
+        job.log(String(format: "Media probe: %.2f%% saved on a sample, ", saving * 100)
+                + (compressible ? "few large chunks" : "one chunk per two cores"))
         return MediaBlock(files: files, bytes: bytes, spec: layout.spec, list: list, compressible: compressible,
                           probeSaving: saving, chunkBytes: layout.chunkBytes)
     }
@@ -101,7 +101,7 @@ extension Job {
         try? FileManager.default.removeItem(at: archive)
         defer { try? FileManager.default.removeItem(at: archive) }
         try await tool.runChecked(["a"] + SevenZipTool.quietSwitches + commonAddSwitches + ["-mf=off"] + soloThreadSwitch
-                                  + ["-m0=LZMA2:d=8m:fb=64:lc=4:c=8m", archive.path, "@" + list.path], currentDirectory: root)
+                                  + ["-m0=LZMA2:d=8m:fb=64:lc=4:c=8m", archive.nativePath, "@" + list.nativePath], currentDirectory: root)
         return max(0, 1 - Double(Job.fileSize(archive)) / Double(sampleBytes))
     }
 

@@ -52,7 +52,7 @@ enum ListingParser {
         flush()
 
         guard let format = archiveProps["Type"], !format.isEmpty else {
-            throw OptimizerError.notAnArchive((archivePath as NSString).lastPathComponent)
+            throw OptimizerError.notAnArchive(PathText.lastComponent(archivePath))
         }
         let physical = archiveProps["Physical Size"].flatMap { Int64($0) } ?? fallbackPhysicalSize
         let methods = archiveProps["Method"].flatMap { $0.isEmpty ? nil : $0 }
@@ -99,7 +99,7 @@ enum ListingParser {
     static func makeEntry(_ dict: [String: String]) -> ArchiveEntry? {
         // Single-stream formats such as .tbz2 can list their one entry without a Path.
         guard dict["Path"] != nil || dict["Size"] != nil || dict["Attributes"] != nil else { return nil }
-        var path = dict["Path"] ?? ""
+        var path = PathText.fromTool(dict["Path"] ?? "")
         if path.isEmpty && dict["Path"] != nil { return nil }
         // tar and file system images (APFS, HFS+) carry the Unix mode in `Mode`, other formats in `Attributes`.
         let attrs = parseAttributes((dict["Attributes"] ?? "") + " " + (dict["Mode"] ?? ""))

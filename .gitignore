@@ -5,3 +5,6 @@ build/
 DerivedData/
 .DS_Store
 __pycache__/
+Vendor/7zip-windows/
+windows/App/bin/
+windows/App/obj/

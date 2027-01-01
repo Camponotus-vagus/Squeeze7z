@@ -14,7 +14,7 @@ enum ListFile {
     /// It trims each line and strips one pair of surrounding quotes, so every path is wrapped in a pair
     /// of its own: that keeps leading and trailing spaces and names that start and end with a quote.
     static func write(_ paths: [String], to url: URL) throws {
-        let text = paths.map { "\"\($0)\"" }.joined(separator: "\n") + "\n"
+        let text = paths.map { "\"\(PathText.forTool($0))\"" }.joined(separator: "\n") + "\n"
         try text.write(to: url, atomically: false, encoding: .utf8)
     }
 }
@@ -93,7 +93,7 @@ enum Sampling {
     static func copyHead(of source: URL, bytes: Int64, to destination: URL) throws {
         let reader = try FileHandle(forReadingFrom: source)
         defer { try? reader.close() }
-        FileManager.default.createFile(atPath: destination.path, contents: nil)
+        _ = FileManager.default.createFile(atPath: destination.path, contents: nil)
         let writer = try FileHandle(forWritingTo: destination)
         defer { try? writer.close() }
         var remaining = bytes

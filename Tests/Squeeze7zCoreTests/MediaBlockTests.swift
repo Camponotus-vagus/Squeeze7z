@@ -68,9 +68,13 @@ import Testing
     }
 
     private func noise(_ count: Int) -> Data {
+        #if os(Windows)
+        return TestSupport.randomBytes(count, seed: UInt64.random(in: 1...UInt64.max))
+        #else
         var data = Data(count: count)
         data.withUnsafeMutableBytes { arc4random_buf($0.baseAddress!, count) }
         return data
+        #endif
     }
 
     @Test func compressibleMediaUsesLargeChunksAndRoundTrips() async throws {

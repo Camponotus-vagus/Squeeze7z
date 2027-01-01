@@ -18,7 +18,7 @@ enum TestSupport {
     static func randomBytes(_ count: Int, seed: UInt64 = 42) -> Data {
         var state = seed | 1
         var data = Data(count: count)
-        data.withUnsafeMutableBytes { buf in
+        data.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
             for i in 0..<count {
                 state ^= state << 13; state ^= state >> 7; state ^= state << 17
                 buf[i] = UInt8(truncatingIfNeeded: state >> 24)
@@ -75,6 +75,16 @@ enum TestSupport {
         return d + pixels
     }
 
+    /// A small program that every system has.
+    static var systemProgram: URL {
+        #if os(Windows)
+        return URL(fileURLWithPath: ProcessInfo.processInfo.environment["SystemRoot"] ?? "C:\\Windows")
+            .appendingPathComponent("System32/where.exe")
+        #else
+        return URL(fileURLWithPath: "/bin/ls")
+        #endif
+    }
+
     /// The mixed tree used by the end-to-end tests: text, source, random, jpg-like, PCM, raw bitmap,
     /// a Mach-O copy of /bin/ls, an empty directory tree and a symlink.
     @discardableResult
@@ -93,10 +103,12 @@ enum TestSupport {
         try write("img/photo.jpg", Data([0xFF, 0xD8, 0xFF, 0xE0]) + randomBytes(150_000, seed: 9))
         try write("audio/tone.wav", wavBytes(frames: 120_000))
         try write("img/pic.bmp", bmpBytes(width: 300, height: 200))
-        try fm.copyItem(at: URL(fileURLWithPath: "/bin/ls"), to: root.appendingPathComponent("tools_ls"))
+        try fm.copyItem(at: systemProgram, to: root.appendingPathComponent("tools_ls"))
         try fm.createDirectory(at: root.appendingPathComponent("empty/nested"), withIntermediateDirectories: true)
+        #if !os(Windows)
         try fm.createSymbolicLink(atPath: root.appendingPathComponent("link_note").path,
                                   withDestinationPath: "docs/note0.txt")
+        #endif
         return root
     }
 
@@ -118,12 +130,12 @@ enum TestSupport {
     /// Creates an archive from the content of `tree` with the vendored 7zz.
     static func makeArchive(from tree: URL, at archive: URL, type: String, extra: [String] = []) throws {
         try? FileManager.default.removeItem(at: archive)
-        let status = try run7zz(["a", "-t\(type)", "-y", "-bb0", "-bsp0", "-snl"] + extra + [archive.path, "."], in: tree)
+        let status = try run7zz(["a", "-t\(type)", "-y", "-bb0", "-bsp0", "-snl"] + extra + [archive.nativePath, "."], in: tree)
         #expect(status == 0, "7zz failed to create the fixture archive")
     }
 
     static func extract(_ archive: URL, into dir: URL) throws {
-        let status = try run7zz(["x", "-y", "-bb0", "-bsp0", "-snld20", "-o" + dir.path, archive.path])
+        let status = try run7zz(["x", "-y", "-bb0", "-bsp0", "-snld20", "-o" + dir.nativePath, archive.nativePath])
         #expect(status == 0, "7zz failed to extract \(archive.lastPathComponent)")
     }
 
@@ -134,8 +146,13 @@ enum TestSupport {
         for name in try TreeScanner.listDirectory(dir) {
             let rel = relative.isEmpty ? name : relative + "/" + name
             result.append(rel)
+            #if os(Windows)
+            let isFolder = (try? WindowsFS.status(root.path + "/" + rel))?.kind == .directory
+            #else
             var st = stat()
-            if lstat(root.path + "/" + rel, &st) == 0, st.st_mode & S_IFMT == S_IFDIR {
+            let isFolder = lstat(root.path + "/" + rel, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR
+            #endif
+            if isFolder {
                 result += try allPaths(root, relative: rel)
             }
         }
@@ -145,6 +162,19 @@ enum TestSupport {
     /// Relative path → "size:crc" for files, "link:target" for symlinks, "dir" for directories.
     static func fingerprint(_ root: URL) throws -> [String: String] {
         var result: [String: String] = [:]
+        #if os(Windows)
+        for rel in try allPaths(root) {
+            let path = root.path + "/" + rel
+            let status = try WindowsFS.status(path)
+            switch status.kind {
+            case .link: result[rel] = "link"
+            case .directory: result[rel] = "dir"
+            case .file:
+                let crc = try CRC32.checksum(of: URL(fileURLWithPath: path))
+                result[rel] = "\(status.size):\(String(crc, radix: 16))"
+            }
+        }
+        #else
         let fm = FileManager.default
         for rel in try allPaths(root) {
             let path = root.appendingPathComponent(rel).path
@@ -157,6 +187,7 @@ enum TestSupport {
                 result[rel] = "\((attrs[.size] as? NSNumber)?.int64Value ?? -1):\(String(crc, radix: 16))"
             }
         }
+        #endif
         return result
     }
 
@@ -164,9 +195,14 @@ enum TestSupport {
     static func directoryMetadata(_ root: URL) throws -> [String: String] {
         var result: [String: String] = [:]
         for rel in try allPaths(root) {
+            #if os(Windows)
+            let status = try WindowsFS.status(root.path + "/" + rel)
+            if status.kind == .directory { result[rel] = "\(status.keptAttributes)@\(status.seconds)" }
+            #else
             var st = stat()
             guard lstat(root.path + "/" + rel, &st) == 0, st.st_mode & S_IFMT == S_IFDIR else { continue }
             result[rel] = String(st.st_mode & 0o7777, radix: 8) + "@\(st.st_mtimespec.tv_sec)"
+            #endif
         }
         return result
     }
@@ -187,7 +223,11 @@ enum TestSupport {
     }
 
     static func size(_ url: URL) -> Int64 {
-        ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? -1
+        #if os(Windows)
+        return (try? WindowsFS.status(url.path))?.size ?? -1
+        #else
+        return ((try? FileManager.default.attributesOfItem(atPath: url.path)[.size]) as? NSNumber)?.int64Value ?? -1
+        #endif
     }
 
     /// Size of `7zz a -mx9` over the tree, the reference the optimizer has to beat.

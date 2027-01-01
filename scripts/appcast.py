@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
 """Add a release to the Sparkle appcast.
 
-usage: appcast.py APPCAST VERSION ZIP_URL SIGNATURE_ATTRIBUTES NOTES_MD [MIN_MACOS]
+usage: appcast.py [--windows] APPCAST VERSION URL SIGNATURE_ATTRIBUTES NOTES_MD [MIN_SYSTEM]
 
 SIGNATURE_ATTRIBUTES is the line printed by Sparkle's sign_update, e.g.
   sparkle:edSignature="..." length="1234"
 NOTES_MD is a Markdown file: paragraphs and "- " list items are turned into the HTML Sparkle shows.
+--windows writes an item of the Windows feed (appcast-windows.xml): the installer, marked sparkle:os="windows".
+MIN_SYSTEM defaults to 26.0 (macOS), or 10.0.22000 with --windows.
 The new item goes first in the channel; an item with the same version is replaced.
 """
 import html
@@ -63,10 +65,15 @@ def notes_html(markdown: str) -> str:
 
 
 def main() -> None:
-    if len(sys.argv) not in (6, 7):
+    args = sys.argv[1:]
+    windows = args[:1] == ["--windows"]
+    if windows:
+        args = args[1:]
+    if len(args) not in (5, 6):
         sys.exit(__doc__)
-    appcast, version, url, signature, notes = sys.argv[1:6]
-    min_macos = sys.argv[6] if len(sys.argv) == 7 else "26.0"
+    appcast, version, url, signature, notes = args[:5]
+    min_system = args[5] if len(args) == 6 else ("10.0.22000" if windows else "26.0")
+    os_attribute = ' sparkle:os="windows"' if windows else ""
     if not re.fullmatch(r'sparkle:edSignature="[^"]+" length="\d+"', signature.strip()):
         sys.exit(f"unexpected signature attributes: {signature!r}")
     path = Path(appcast)
@@ -80,11 +87,11 @@ def main() -> None:
       <pubDate>{format_datetime(datetime.now(timezone.utc))}</pubDate>
       <sparkle:version>{html.escape(version)}</sparkle:version>
       <sparkle:shortVersionString>{html.escape(version)}</sparkle:shortVersionString>
-      <sparkle:minimumSystemVersion>{html.escape(min_macos)}</sparkle:minimumSystemVersion>
+      <sparkle:minimumSystemVersion>{html.escape(min_system)}</sparkle:minimumSystemVersion>
       <description><![CDATA[
 {notes_html(Path(notes).read_text()).replace("]]>", "]]&gt;")}
       ]]></description>
-      <enclosure url="{html.escape(url)}" type="application/octet-stream" {signature.strip()} />
+      <enclosure url="{html.escape(url)}" type="application/octet-stream"{os_attribute} {signature.strip()} />
     </item>"""
     marker = "<language>en</language>"
     if marker not in xml:

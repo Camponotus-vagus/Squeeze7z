@@ -136,7 +136,9 @@ import Testing
             let listing = try await TestSupport.tool().list(archive)
             #expect(listing.format == type)
             #expect(listing.entries.contains { $0.path == "empty/nested" && $0.isDirectory })
+            #if !os(Windows)
             #expect(listing.entries.contains { $0.path == "link_note" && $0.isSymlink })
+            #endif
             let wav = try #require(listing.entries.first { $0.path == "audio/tone.wav" })
             #expect(wav.size == TestSupport.size(tree.appendingPathComponent("audio/tone.wav")))
             #expect(wav.crc == (try CRC32.checksum(of: tree.appendingPathComponent("audio/tone.wav"))))
@@ -216,7 +218,7 @@ import Testing
     }
 
     @Test func realMachOIsDetected() throws {
-        let archs = try #require(ExecutableSniffer.architectures(of: URL(fileURLWithPath: "/bin/ls")))
+        let archs = try #require(ExecutableSniffer.architectures(of: TestSupport.systemProgram))
         #expect(!archs.isEmpty)
     }
 
@@ -617,6 +619,12 @@ import Testing
 // MARK: - Process runner
 
 @Suite struct ProcessRunnerTests {
+    #if os(Windows)
+    /// A child that runs for about 30 seconds.
+    private static let sleeper = (URL(fileURLWithPath: "C:\\Windows\\System32\\PING.EXE"), ["-n", "30", "127.0.0.1"])
+    #else
+    private static let sleeper = (URL(fileURLWithPath: "/bin/sleep"), ["30"])
+
     @Test func capturesOutputWithoutDeadlock() async throws {
         // 2 MB on each stream would block a pipe-based runner that reads them one after the other.
         let out = try await ProcessRunner.run(
@@ -630,11 +638,12 @@ import Testing
         let out = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/cat"), arguments: [])
         #expect(out.exitCode == 0 && out.standardOutput.isEmpty)
     }
+    #endif
 
     @Test func cancellationTerminatesTheChild() async throws {
         let task = Task { () -> Error? in
             do {
-                _ = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"])
+                _ = try await ProcessRunner.run(executable: Self.sleeper.0, arguments: Self.sleeper.1)
                 return nil
             } catch { return error }
         }
@@ -650,7 +659,7 @@ import Testing
         let task = Task { () -> Error? in
             try? await Task.sleep(for: .milliseconds(50))
             do {
-                _ = try await ProcessRunner.run(executable: URL(fileURLWithPath: "/bin/sleep"), arguments: ["30"])
+                _ = try await ProcessRunner.run(executable: Self.sleeper.0, arguments: Self.sleeper.1)
                 return nil
             } catch { return error }
         }
@@ -660,13 +669,22 @@ import Testing
 
     @Test func locateFindsTheVendoredBinary() throws {
         let tool = try SevenZipTool.locate()
+        #if os(Windows)
+        #expect(FileManager.default.fileExists(atPath: tool.executableURL.path))
+        #else
         #expect(FileManager.default.isExecutableFile(atPath: tool.executableURL.path))
+        #endif
     }
 
     @Test func bogusEnvironmentOverrideIsIgnored() throws {
         // locate() reads SQUEEZE7Z_7ZZ; a bogus value must fall through to the next candidate.
+        #if os(Windows)
+        _ = _putenv_s("SQUEEZE7Z_7ZZ", "/nonexistent/7zz")
+        defer { _ = _putenv_s("SQUEEZE7Z_7ZZ", "") }
+        #else
         setenv("SQUEEZE7Z_7ZZ", "/nonexistent/7zz", 1)
         defer { unsetenv("SQUEEZE7Z_7ZZ") }
+        #endif
         let tool = try SevenZipTool.locate()
         #expect(tool.executableURL.path != "/nonexistent/7zz")
     }

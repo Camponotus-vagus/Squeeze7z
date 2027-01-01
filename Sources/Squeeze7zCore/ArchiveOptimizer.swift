@@ -6,7 +6,11 @@ public struct ArchiveOptimizer: Sendable {
     let temporaryRoot: URL
     /// Moves a file to the Trash; replaceable in tests.
     var trash: @Sendable (URL) throws -> Void = { url in
+        #if os(Windows)
+        try WindowsFS.moveToRecycleBin(url.path)
+        #else
         try FileManager.default.trashItem(at: url, resultingItemURL: nil)
+        #endif
     }
 
     /// Groups smaller than this are not trialled (the default method is used).
@@ -63,7 +67,7 @@ public struct ArchiveOptimizer: Sendable {
             ActiveWork.shared.addDirectory(work)
         }
         defer {
-            if keep { progress(.log("Temporary files kept in \(work.path)")) }
+            if keep { progress(.log("Temporary files kept in \(work.nativePath)")) }
             else {
                 FileTree.forceRemove(work)
                 ActiveWork.shared.removeDirectory(work)
@@ -505,11 +509,17 @@ public struct ArchiveOptimizer: Sendable {
         } else if settings.outputMode == .replaceOriginal && VolumeSet.isFunctionalContainer(source) {
             job.log("\(source.lastPathComponent) is a functional container (jar, apk, disk image, …): the original is kept and the result is written as a new file.")
         }
+        #if os(Windows)
+        if !isFolder, settings.outputMode == .replaceOriginal, !VolumeSet.isFunctionalContainer(source),
+           !WindowsFS.canRecycle(volumes.map(\.path)) {
+            job.log("\(source.lastPathComponent) would not be kept in the Recycle Bin: the original is kept and the result is written as a new file.")
+        }
+        #endif
         let output = try publish(archive: best.url, source: source, volumes: volumes, folder: isFolder)
         result.outputURL = output
         result.outcome = .optimized
         result.finishedAt = Date()
-        job.log("Written \(output.path)")
+        job.log("Written \(output.nativePath)")
         return result
     }
 
@@ -533,9 +543,13 @@ public struct ArchiveOptimizer: Sendable {
     func checkDiskSpace(unpacked: Int64, alreadyUsed: Int64 = 0) throws {
         let needed = requiredSpace(unpacked: unpacked) + alreadyUsed
         try FileManager.default.createDirectory(at: temporaryRoot, withIntermediateDirectories: true)
+        #if os(Windows)
+        let available = WindowsFS.freeSpace(temporaryRoot.path) ?? Int64.max
+        #else
         let values = try? temporaryRoot.resourceValues(forKeys: [.volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
         let available = values?.volumeAvailableCapacityForImportantUsage
             ?? values?.volumeAvailableCapacity.map(Int64.init) ?? Int64.max
+        #endif
         if available < needed { throw OptimizerError.insufficientDiskSpace(needed: needed, available: available) }
     }
 
@@ -546,11 +560,22 @@ public struct ArchiveOptimizer: Sendable {
         let fm = FileManager.default
         let base = folder ? source.lastPathComponent : VolumeSet.baseName(of: source)
         let sourceDir = source.deletingLastPathComponent()
+        #if os(Windows)
+        let mtime = try? WindowsFS.status(source.path)
+        #else
         let mtime = (try? fm.attributesOfItem(atPath: source.path)[.modificationDate]) as? Date
+        #endif
 
         // Repacking loses what makes a jar, cbz or disk image usable, so those are never trashed.
         // A folder is never trashed either: its archive is `<name>.7z` beside it, whatever the output mode.
-        let outputMode: OutputMode = folder || VolumeSet.isFunctionalContainer(source) ? .newFile : settings.outputMode
+        #if os(Windows)
+        // Where the Recycle Bin is missing, off or too small the original would be deleted for good.
+        let canTrash = WindowsFS.canRecycle(volumes.map(\.path))
+        #else
+        let canTrash = true
+        #endif
+        let outputMode: OutputMode = folder || !canTrash || VolumeSet.isFunctionalContainer(source)
+            ? .newFile : settings.outputMode
 
         let directory: URL
         if settings.outputMode == .replaceOriginal { directory = sourceDir }
@@ -560,7 +585,9 @@ public struct ArchiveOptimizer: Sendable {
         // Copy next to the destination first, so a full disk fails before anything is touched.
         let partial = directory.appendingPathComponent(".\(UUID().uuidString).squeeze7z-partial")
         do {
-            try fm.moveItem(at: archive, to: partial)
+            try FileTree.move(archive, to: partial)
+            // The move may have been a long copy to another volume: last chance to stop with nothing changed.
+            try Task.checkCancellation()
         } catch {
             try? fm.removeItem(at: partial)
             throw error
@@ -579,7 +606,7 @@ public struct ArchiveOptimizer: Sendable {
                 }
                 final = Self.uniqueURL(in: directory, stem: base, separator: "-")
             }
-            try fm.moveItem(at: partial, to: final)
+            try FileTree.move(partial, to: final)
         } catch {
             if trashed == 0 {
                 try? fm.removeItem(at: partial)
@@ -587,10 +614,14 @@ public struct ArchiveOptimizer: Sendable {
             }
             // Part of the source is already in the Trash: the verified archive must survive, under a visible name.
             let kept = Self.uniqueURL(in: directory, stem: base + "_optimized", separator: "-")
-            let location = (try? fm.moveItem(at: partial, to: kept)) != nil ? kept : partial
-            throw OptimizerError.outputKept(path: location.path, reason: error.localizedDescription)
+            let location = (try? FileTree.move(partial, to: kept)) != nil ? kept : partial
+            throw OptimizerError.outputKept(path: location.nativePath, reason: error.localizedDescription)
         }
+        #if os(Windows)
+        if let mtime { try? WindowsFS.setModificationTime(final.path, seconds: mtime.seconds, nanoseconds: mtime.nanoseconds) }
+        #else
         if let mtime { try? fm.setAttributes([.modificationDate: mtime], ofItemAtPath: final.path) }
+        #endif
         return final
     }
 

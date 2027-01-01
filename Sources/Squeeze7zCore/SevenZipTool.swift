@@ -9,17 +9,35 @@ public struct SevenZipTool: Sendable {
     }
 
     /// Switches that keep 7zz non-interactive and quiet.
+    #if os(Windows)
+    static let quietSwitches = ["-y", "-bb0", "-bsp0", "-sccUTF-8"]   // the default there is the console code page
+    #else
     static let quietSwitches = ["-y", "-bb0", "-bsp0"]
+    #endif
 
     // MARK: Locating the binary
 
     /// Resolution order: `SQUEEZE7Z_7ZZ`, the app bundle resource, `<repo>/Vendor/7zip/7zz`, Homebrew.
+    /// On Windows: `SQUEEZE7Z_7ZZ`, `7zip\7z.exe` and `7z.exe` beside the program, `<repo>\Vendor\7zip-windows\7z.exe`,
+    /// an installed 7-Zip.
     public static func locate() throws -> SevenZipTool {
         let fm = FileManager.default
         var candidates: [URL] = []
         if let env = ProcessInfo.processInfo.environment["SQUEEZE7Z_7ZZ"], !env.isEmpty {
             candidates.append(URL(fileURLWithPath: env))
         }
+        #if os(Windows)
+        if let program = Bundle.main.executableURL {
+            let folder = program.deletingLastPathComponent()
+            candidates.append(folder.appendingPathComponent("7zip/7z.exe"))
+            candidates.append(folder.appendingPathComponent("7z.exe"))
+        }
+        let repo = URL(fileURLWithPath: #filePath)
+            .deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent()
+        candidates.append(repo.appendingPathComponent("Vendor/7zip-windows/7z.exe"))
+        let programs = ProcessInfo.processInfo.environment["ProgramFiles"] ?? "C:\\Program Files"
+        candidates.append(URL(fileURLWithPath: programs).appendingPathComponent("7-Zip/7z.exe"))
+        #else
         if let bundled = Bundle.main.url(forResource: "7zz", withExtension: nil) {
             candidates.append(bundled)
         }
@@ -35,12 +53,15 @@ public struct SevenZipTool: Sendable {
         #endif
         candidates.append(URL(fileURLWithPath: "/opt/homebrew/bin/7zz"))
         candidates.append(URL(fileURLWithPath: "/usr/local/bin/7zz"))
+        #endif
         for url in candidates {
             var isDir: ObjCBool = false
-            if fm.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue,
-               fm.isExecutableFile(atPath: url.path) {
-                return SevenZipTool(executableURL: url)
-            }
+            guard fm.fileExists(atPath: url.path, isDirectory: &isDir), !isDir.boolValue else { continue }
+            #if os(Windows)
+            return SevenZipTool(executableURL: url)
+            #else
+            if fm.isExecutableFile(atPath: url.path) { return SevenZipTool(executableURL: url) }
+            #endif
         }
         throw OptimizerError.sevenZipNotFound
     }
@@ -95,7 +116,7 @@ public struct SevenZipTool: Sendable {
         if out.exitCode == 255 { return .cancelled }
         let verb = arguments.first ?? ""
         let target = arguments.last(where: { !$0.hasPrefix("-") && !$0.hasPrefix("@") })
-            .map { " " + ($0 as NSString).lastPathComponent } ?? ""
+            .map { " " + PathText.lastComponent($0) } ?? ""
         return .toolFailed(command: "7zz \(verb)\(target)", exitCode: out.exitCode, stderr: out.diagnostics)
     }
 
@@ -111,14 +132,14 @@ public struct SevenZipTool: Sendable {
     /// adding, "-" when extracting, "T" when testing). The lines redraw
     /// themselves with backspaces; the last complete one wins. Nil when the tail holds none.
     static func parseProgress(_ tail: Data) -> ToolProgress? {
-        let text = String(decoding: tail, as: UTF8.self)
+        let text = PathText.decode(tail)
         let segments = text.split(whereSeparator: { $0 == "\u{8}" || $0 == "\r" || $0 == "\n" })
         for segment in segments.reversed() {
             let line = segment.trimmingCharacters(in: .whitespaces)
             guard let match = line.wholeMatch(of: /(\d{1,3})%(?:\s+(\d+))?(?:\s+[+=UT-]\s+(.+))?/),
                   let percent = Int(match.1), percent <= 100 else { continue }
             return ToolProgress(percent: percent, files: match.2.flatMap { Int($0) },
-                                currentFile: match.3.map(String.init))
+                                currentFile: match.3.map { PathText.fromTool(String($0)) })
         }
         return nil
     }
@@ -128,7 +149,7 @@ public struct SevenZipTool: Sendable {
     public func list(_ archive: URL) async throws -> ArchiveListing {
         let path = archive.standardizedFileURL.path
         // -spd: the archive name is a literal path, "*" and "?" in it are not wildcards.
-        let out = try await run(["l", "-slt"] + Self.quietSwitches + ["-spd", path])
+        let out = try await run(["l", "-slt"] + Self.quietSwitches + ["-spd", archive.standardizedFileURL.nativePath])
         if out.exitCode != 0 && out.exitCode != 1 {
             if Self.looksEncrypted(out) { throw OptimizerError.encrypted }
             if out.exitCode == 255 { throw OptimizerError.cancelled }
@@ -138,7 +159,7 @@ public struct SevenZipTool: Sendable {
             }
             throw Self.error(for: out, arguments: ["l", path])
         }
-        let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? NSNumber)?.int64Value ?? 0
+        let size = Job.fileSize(URL(fileURLWithPath: path))
         return try ListingParser.parse(out.outputText, archivePath: path, fallbackPhysicalSize: size)
     }
 }

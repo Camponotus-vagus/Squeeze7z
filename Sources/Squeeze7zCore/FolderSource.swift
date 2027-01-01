@@ -9,7 +9,11 @@ enum FolderStage {
         var path: String
         var kind: Kind
         var size: Int64
+        #if os(Windows)
+        var mode: UInt16   // read-only, hidden and system attributes
+        #else
         var mode: mode_t
+        #endif
         var seconds: Int
         var nanoseconds: Int
     }
@@ -45,6 +49,30 @@ enum FolderStage {
     private static func walk(root: String, relative: String, into listing: inout Listing) throws {
         if Task.isCancelled { throw OptimizerError.cancelled }
         let dir = relative.isEmpty ? root : root + "/" + relative
+        #if os(Windows)
+        for name in try TreeScanner.listDirectory(dir).sorted() {
+            let rel = relative.isEmpty ? name : relative + "/" + name
+            if let problem = WindowsFS.nameProblem(name) {
+                throw OptimizerError.folderProblem("\(rel) could not be extracted again under its own name: \(problem). Rename it, then compress the folder.")
+            }
+            let status: WindowsFS.Status
+            do { status = try WindowsFS.status(root + "/" + rel) } catch { throw stagingError(rel, error) }
+            func entry(_ kind: Entry.Kind) -> Entry {
+                Entry(path: rel, kind: kind, size: status.size, mode: status.keptAttributes,
+                      seconds: status.seconds, nanoseconds: status.nanoseconds)
+            }
+            switch status.kind {
+            case .directory:
+                listing.entries.append(entry(.directory))
+                try walk(root: root, relative: rel, into: &listing)
+            case .file:
+                listing.entries.append(entry(.file))
+                listing.regularBytes += status.size
+            case .link:
+                throw OptimizerError.folderProblem(SourceChecks.linkRefusal(rel) + ". Nothing was written.")
+            }
+        }
+        #else
         for name in try TreeScanner.listDirectory(dir).sorted() {
             let rel = relative.isEmpty ? name : relative + "/" + name
             let full = root + "/" + rel
@@ -68,8 +96,58 @@ enum FolderStage {
                 listing.skipped.append(rel)
             }
         }
+        #endif
     }
 
+    #if os(Windows)
+    private static func stagingError(_ path: String, _ error: any Error) -> OptimizerError {
+        guard let error = error as? WindowsError else { return .folderProblem("Cannot stage \(path) (\(error.localizedDescription)).") }
+        let text = "\(path) (\(error.message))"
+        return error.isAccessProblem ? .unreadable(text) : .folderProblem("Cannot stage \(text).")
+    }
+
+    /// Copies the listed entries under `destination` (NTFS has no clones). `beforeRealCopy` runs first.
+    static func stage(_ listing: Listing, from source: String, to destination: String,
+                      beforeRealCopy: () throws -> Void) throws {
+        let files = listing.entries.filter { $0.kind != .directory }
+        if !files.isEmpty { try beforeRealCopy() }
+        try WindowsFS.makeDirectory(destination)
+        for entry in listing.entries where entry.kind == .directory {
+            try WindowsFS.makeDirectory(destination + "/" + entry.path)
+        }
+        final class Outcome: @unchecked Sendable {
+            let lock = NSLock()
+            var failure: OptimizerError?
+        }
+        let outcome = Outcome()
+        // Several files at a time, in batches: cancellation is checked between them.
+        let batch = 32
+        for start in stride(from: 0, to: files.count, by: batch) {
+            if Task.isCancelled { throw OptimizerError.cancelled }
+            DispatchQueue.concurrentPerform(iterations: min(batch, files.count - start)) { offset in
+                let entry = files[start + offset]
+                do {
+                    try WindowsFS.copyFile(from: source + "/" + entry.path, to: destination + "/" + entry.path)
+                } catch {
+                    outcome.lock.lock()
+                    defer { outcome.lock.unlock() }
+                    if outcome.failure == nil { outcome.failure = stagingError(entry.path, error) }
+                }
+            }
+            if let failure = outcome.failure { throw failure }
+        }
+        // Times and attributes of the folders last, children first.
+        for entry in listing.entries.reversed() where entry.kind == .directory {
+            let to = destination + "/" + entry.path
+            try? WindowsFS.setModificationTime(to, seconds: entry.seconds, nanoseconds: entry.nanoseconds)
+            try? WindowsFS.setAttributes(to, entry.mode)
+        }
+        if let root = try? WindowsFS.status(source) {
+            try? WindowsFS.setModificationTime(destination, seconds: root.seconds, nanoseconds: root.nanoseconds)
+            try? WindowsFS.setAttributes(destination, root.keptAttributes)
+        }
+    }
+    #else
     private static func failure(_ path: String, _ code: Int32) -> OptimizerError {
         let text = "\(path) (\(String(cString: strerror(code))))"
         return code == EACCES || code == EPERM ? .unreadable(text) : .folderProblem("Cannot stage \(text).")
@@ -155,6 +233,7 @@ enum FolderStage {
             chmod(destination, st.st_mode & 0o7777)
         }
     }
+    #endif
 }
 
 extension ArchiveOptimizer {
@@ -187,6 +266,23 @@ extension ArchiveOptimizer {
     /// and a later run would pack it) or the destination cannot be written.
     func checkDestination(for source: URL) throws {
         let directory = outputDirectory(for: source).standardizedFileURL
+        #if os(Windows)
+        guard let folder = WindowsFS.identity(source.path) else { return }
+        var level: String? = directory.nativePath
+        while let path = level, WindowsFS.identity(path) == nil { level = WindowsFS.parent(path) }
+        guard let existing = level else {
+            throw OptimizerError.folderProblem("The output folder \(directory.nativePath) cannot be reached.")
+        }
+        while let path = level {
+            if WindowsFS.identity(path) == folder {
+                throw OptimizerError.folderProblem("The output folder \(directory.nativePath) is inside the folder being compressed. Choose another output folder.")
+            }
+            level = WindowsFS.parent(path)
+        }
+        guard WindowsFS.canWrite(in: existing) else {
+            throw OptimizerError.folderProblem("Cannot write to \(existing). Choose another output folder.")
+        }
+        #else
         var folder = stat()
         guard lstat(source.path, &folder) == 0 else { return }
         // Walk up to the deepest folder that exists and compare identities: that also catches symlinks and
@@ -211,18 +307,26 @@ extension ArchiveOptimizer {
         guard access(existing, W_OK) == 0 else {
             throw OptimizerError.folderProblem("Cannot write to \(existing). Choose another output folder.")
         }
+        #endif
     }
 
     /// True for a real directory (a symlink to one is not).
     public static func isFolder(_ url: URL) -> Bool {
+        #if os(Windows)
+        return (try? WindowsFS.status(url.path))?.kind == .directory
+        #else
         var st = stat()
         return lstat(url.path, &st) == 0 && st.st_mode & S_IFMT == S_IFDIR
+        #endif
     }
 
     func runFolder(job: Job, source: URL, started: Date) async throws -> OptimizationResult {
         let name = source.lastPathComponent
         guard !name.isEmpty, name != "/" else { throw OptimizerError.notAnArchive("\(source.path) is not a folder that can be compressed") }
         let fm = FileManager.default
+        #if os(Windows)
+        if WindowsFS.isRoot(source.path) { throw OptimizerError.folderProblem("\(source.nativePath) is a whole drive. Choose a folder on it.") }
+        #endif
         try checkDestination(for: source)
 
         job.emit(.phase(.inspecting))
@@ -244,7 +348,9 @@ extension ArchiveOptimizer {
         try checkDiskSpace(unpacked: originalBytes, alreadyUsed: -originalBytes)
         try fm.createDirectory(at: job.root, withIntermediateDirectories: true)
         try FolderStage.stage(listing, from: source.path, to: job.root.appendingPathComponent(name).path) {
+            #if !os(Windows)
             job.log("The folder cannot be cloned (other volume or not APFS): copying it.")
+            #endif
             try checkDiskSpace(unpacked: originalBytes)
         }
         let snapshot = try await TreeScanner.scan(root: job.root)

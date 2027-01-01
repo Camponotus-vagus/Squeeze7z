@@ -2,7 +2,7 @@
 
 <h1 align="center">Squeeze7z</h1>
 
-<p align="center">Smaller 7z archives on the Mac, checked file by file before anything is kept.</p>
+<p align="center">Smaller 7z archives on the Mac and on Windows 11, checked file by file before anything is kept.</p>
 
 <p align="center"><img src="docs/images/queue.png" width="820" alt="The Squeeze7z window with five finished jobs: two zip files, a tar.gz and two folders, each with its original size, new size and the space saved"></p>
 
@@ -10,9 +10,13 @@ Squeeze7z packs folders into 7z files, and repacks existing archives (zip, rar, 
 
 The output is a normal 7z file. It opens with 7-Zip, Keka and the Archive Utility built into macOS.
 
+There are two native apps, SwiftUI on the Mac and WinUI 3 on Windows 11, over the same engine. The Windows one is new and has seen much less use.
+
 Squeeze7z was written with a lot of help from an AI coding assistant (Claude Code). I decided what it should do and which trade-offs to accept, and I tested every release on my own archives against Keka and plain 7-Zip (numbers and scripts in [BENCHMARKS.md](BENCHMARKS.md)). The compression is done by the official 7-Zip engine, unchanged. Squeeze7z picks the methods and checks the result before keeping it.
 
 ## Download
+
+### Mac
 
 Get `Squeeze7z.zip` from the [latest release](https://github.com/Camponotus-vagus/Squeeze7z/releases/latest), unzip it and move `Squeeze7z.app` to Applications.
 
@@ -24,15 +28,25 @@ The app is not notarized by Apple, so the first launch is blocked. Open it once,
 xattr -dr com.apple.quarantine /Applications/Squeeze7z.app
 ```
 
+### Windows 11
+
+Get `Squeeze7z-<version>-Setup.exe` from the [latest release](https://github.com/Camponotus-vagus/Squeeze7z/releases/latest) and run it. It installs for the current user and needs no administrator rights. `Squeeze7z-<version>-windows-x64.zip` is the same app without an installer: unzip it anywhere and open `Squeeze7z.exe`.
+
+It needs Windows 11 and an x64 processor. 7-Zip is included.
+
+The installer has no paid code-signing certificate, so SmartScreen may stop it the first time: click "More info", then "Run anyway".
+
 ### Updates
 
-From version 0.2.0 the app updates itself. It checks GitHub for new versions (on the second launch it asks whether to do that automatically), shows what changed, and installs the update and relaunches when you agree. Use Squeeze7z → Check for Updates… to check by hand, and Settings → General to turn the automatic check on or off. Updates are signed: the app installs only archives signed with the project's key. Versions 0.1.x have no updater, so moving to 0.2.0 is a manual download, once.
+From version 0.2.0 the Mac app updates itself. It checks GitHub for new versions (on the second launch it asks whether to do that automatically), shows what changed, and installs the update and relaunches when you agree. Use Squeeze7z → Check for Updates… to check by hand, and Settings → General to turn the automatic check on or off. Updates are signed: the app installs only archives signed with the project's key. Versions 0.1.x have no updater, so moving to 0.2.0 is a manual download, once.
+
+The installed Windows app works the same way, with the same key: it asks on the second launch, and Settings has the switch and a "Check now" button. The portable zip only tells you that a new version is out.
 
 ## Using it
 
-1. Drag folders or archives onto the window (or onto the Dock icon), or use the + button.
+1. Drag folders or archives onto the window (or onto the Dock icon), or use the + button. On Windows, "Send to → Squeeze7z" in Explorer works too.
 2. Click Start.
-3. A folder becomes `Folder.7z` next to it. An archive becomes `name_optimized.7z` next to it, unless you choose in Settings to replace the original, which then goes to the Trash.
+3. A folder becomes `Folder.7z` next to it. An archive becomes `name_optimized.7z` next to it, unless you choose in Settings to replace the original, which then goes to the Trash (the Recycle Bin on Windows).
 
 While a job runs, its row shows the step it is on (extracting, compressing, verifying) with a percentage, the files done out of the total, the file being worked on and the time left for that step. While it compresses, the Saved column shows an estimate in grey (≈) of what it is saving; the exact figure replaces it once the archive is verified.
 
@@ -83,6 +97,14 @@ Smart is the default and the right choice almost always.
 - Zip files made by the Finder often hold a `__MACOSX` folder of metadata. It is left out, because the Archive Utility of macOS would expand it over the real files of a 7z. Settings has an option to keep it.
 - Extended attributes, Finder tags and the group-write permission bits are not carried over. 7z cannot store the first two.
 
+### On Windows
+
+- A folder is copied to the temporary folder before it is compressed (on the Mac it is cloned, at no cost), so it needs that much more free space.
+- Archives and folders with symbolic links or junctions are refused, and so are archives with names Windows cannot hold (`a:b`, `con.txt`). Nothing is changed.
+- Unix permissions stored in a tar or zip are not carried over, nor are NTFS alternate data streams, such as the mark of files downloaded from the internet.
+- "Replace original" needs the Recycle Bin. Where Windows would delete the original for good (network and removable drives, the bin turned off or too small for the file) the original stays and the result is a new file.
+- Jobs run one at a time.
+
 ## Command line
 
 The same engine is available as `squeeze7z-cli`:
@@ -99,6 +121,8 @@ squeeze7z-cli inspect archive.7z                   # listing and file groups
 
 ## Building from source
 
+### Mac
+
 Requirements: Xcode 27 or a Swift 6.4 toolchain, macOS 26, Apple Silicon.
 
 ```bash
@@ -109,9 +133,23 @@ scripts/build-app.sh --install   # build/app.noindex/Squeeze7z.app, copied to ~/
 scripts/build-cli.sh             # build/squeeze7z-cli
 ```
 
+### Windows
+
+Requirements: a Swift 6.4 toolchain, Visual Studio 2022 with the C++ tools, the .NET 10 SDK and, for the installer, Inno Setup 6.
+
+```powershell
+windows\scripts\fetch-7zip.ps1   # 7z.exe 26.06 into Vendor\7zip-windows
+swift test
+windows\scripts\build.ps1        # build\windows: the app folder, the zip and the installer
+```
+
+### Releases
+
 `scripts/release.sh VERSION NOTES.md` publishes a release: it builds the app from a fresh clone, signs the zip with the EdDSA key in the login Keychain, creates the GitHub release and then adds it to `appcast.xml`, the feed the app reads. Updates use [Sparkle](https://sparkle-project.org).
 
-The app is written in Swift 6 and SwiftUI. All compression is done by the official 7-Zip console program `7zz` (version 26.06, with the RAR codecs), which ships in `Vendor/7zip` and is copied into the app bundle. Homebrew's `7zz` works as a fallback, but it cannot read RAR files.
+The published release starts `.github/workflows/windows.yml`, which tests and builds the Windows version and adds the installer and the zip to the release. `release.sh` ends with `scripts/publish-windows.sh`, which waits for that installer, signs it on the Mac with the same key and adds it to `appcast-windows.xml`. The private key never leaves the Mac.
+
+The Mac app is written in Swift 6 and SwiftUI. The Windows app is C# and WinUI 3, and runs the Swift engine as `squeeze7z-cli.exe`. All compression is done by the official 7-Zip console program `7zz` (version 26.06, with the RAR codecs), which ships in `Vendor/7zip` and is copied into the app bundle. Homebrew's `7zz` works as a fallback, but it cannot read RAR files. The Windows build downloads the official `7z.exe` and `7z.dll` of the same version and checks their SHA-256.
 
 How a job runs:
 
@@ -124,7 +162,7 @@ How a job runs:
 
 ## Bugs and ideas
 
-So far Squeeze7z has been tested on my Macs and my archives, so reports from other machines are the most useful thing you can send. [Open an issue](https://github.com/Camponotus-vagus/Squeeze7z/issues/new/choose) with your macOS version, your Mac, the kind and size of the archive or folder, and the log from the report window (double-click the row). The log shows file and folder names: delete anything you'd rather not share. Please don't attach private archives; a description is enough to start.
+So far Squeeze7z has been tested on my Macs and my archives, so reports from other machines are the most useful thing you can send. [Open an issue](https://github.com/Camponotus-vagus/Squeeze7z/issues/new/choose) with your macOS or Windows version, your computer, the kind and size of the archive or folder, and the log from the report window (double-click the row). The log shows file and folder names: delete anything you'd rather not share. Please don't attach private archives; a description is enough to start.
 
 Pull requests are welcome too. For anything larger than a small fix, open an issue first so we can agree on the approach.
 
@@ -136,7 +174,7 @@ Squeeze7z is free and will stay free. If it saves you some disk space and you wa
 
 Squeeze7z takes its idea from Ultra7z Archive Optimizer by supercompression.org, a Windows program. No code, name or artwork comes from it, and this project is not affiliated with it.
 
-The compression engine is 7-Zip by Igor Pavlov, included unchanged. Updates are handled by Sparkle (MIT license), also included unchanged.
+The compression engine is 7-Zip by Igor Pavlov, included unchanged. Updates on the Mac are handled by Sparkle (MIT license), also included unchanged. The Windows app uses the Windows App SDK by Microsoft and Bouncy Castle (MIT license) to check signatures.
 
 ## License
 
