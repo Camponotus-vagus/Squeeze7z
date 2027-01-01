@@ -138,7 +138,8 @@ jobs:
           echo "Using ${xcode}"
           export DEVELOPER_DIR="${xcode}/Contents/Developer"
           swift --version
-          if ! swift test 2>&1 | tee test.log; then
+          # One test at a time: some check wall-clock times, and the runner has few cores.
+          if ! swift test --no-parallel 2>&1 | tee test.log; then
               text="$( { grep -E 'error:|failed|recorded an issue' test.log | head -n 30; echo '--- last lines ---'; tail -n 12 test.log; } \
                   | cut -c1-300 | head -c 6000 | sed 's/%/%25/g' | awk '{ printf "%s%%0A", $0 }')"
               echo "::error title=swift test (macOS)::${text}"
