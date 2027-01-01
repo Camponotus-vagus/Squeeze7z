@@ -18,7 +18,7 @@ enum TestSupport {
     static func randomBytes(_ count: Int, seed: UInt64 = 42) -> Data {
         var state = seed | 1
         var data = Data(count: count)
-        data.withUnsafeMutableBytes { buf in
+        data.withUnsafeMutableBytes { (buf: UnsafeMutableRawBufferPointer) in
             for i in 0..<count {
                 state ^= state << 13; state ^= state >> 7; state ^= state << 17
                 buf[i] = UInt8(truncatingIfNeeded: state >> 24)
