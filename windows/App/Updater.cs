@@ -119,6 +119,7 @@ public sealed class Updater(AppSettings settings, Action saveSettings,
         {
             if (!IsInstalled) Native.Open(UpdateFeed.Project + "/releases");
             else if (isBusy()) await TellBusyAsync();
+            else if (IsOpenTwice()) await TellOpenTwiceAsync();
             else await InstallAsync(update);
         }
     }
@@ -150,6 +151,7 @@ public sealed class Updater(AppSettings settings, Action saveSettings,
             dialog.Hide();
             await shown;
             if (isBusy()) await TellBusyAsync();
+            else if (IsOpenTwice()) await TellOpenTwiceAsync();
             else
             {
                 StartSetup(setup.Name);
@@ -236,6 +238,17 @@ public sealed class Updater(AppSettings settings, Action saveSettings,
         try { if (Directory.Exists(Folder)) Directory.Delete(Folder, recursive: true); }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException) { }
     }
+
+    /// <summary>Setup cannot replace files that another copy of the app uses, and that copy may be working.</summary>
+    private static bool IsOpenTwice()
+    {
+        var processes = Process.GetProcessesByName("Squeeze7z");
+        foreach (var process in processes) process.Dispose();
+        return processes.Length > 1;
+    }
+
+    private Task TellOpenTwiceAsync() =>
+        TellAsync("Squeeze7z is open twice", "Close the other Squeeze7z windows, then install the update from Settings with “Check now”.");
 
     private Task TellBusyAsync() =>
         TellAsync("The queue is running", "Stop it or let it finish, then install the update from Settings with “Check now”.");

@@ -87,5 +87,6 @@ begin
       Waited := Waited + 250;
     end;
   end;
-  Result := True;
+  // Still open (another window, maybe with a job running): change nothing.
+  Result := not (WizardSilent and CheckForMutexes('Squeeze7zApp'));
 end;

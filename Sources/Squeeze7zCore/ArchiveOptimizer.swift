@@ -511,8 +511,8 @@ public struct ArchiveOptimizer: Sendable {
         }
         #if os(Windows)
         if !isFolder, settings.outputMode == .replaceOriginal, !VolumeSet.isFunctionalContainer(source),
-           !volumes.allSatisfy({ WindowsFS.canRecycle($0.path) }) {
-            job.log("\(source.lastPathComponent) is on a drive without a Recycle Bin: the original is kept and the result is written as a new file.")
+           !WindowsFS.canRecycle(volumes.map(\.path)) {
+            job.log("\(source.lastPathComponent) would not be kept in the Recycle Bin: the original is kept and the result is written as a new file.")
         }
         #endif
         let output = try publish(archive: best.url, source: source, volumes: volumes, folder: isFolder)
@@ -569,8 +569,8 @@ public struct ArchiveOptimizer: Sendable {
         // Repacking loses what makes a jar, cbz or disk image usable, so those are never trashed.
         // A folder is never trashed either: its archive is `<name>.7z` beside it, whatever the output mode.
         #if os(Windows)
-        // Without a Recycle Bin (network and removable drives) the original would be deleted for good.
-        let canTrash = volumes.allSatisfy { WindowsFS.canRecycle($0.path) }
+        // Where the Recycle Bin is missing, off or too small the original would be deleted for good.
+        let canTrash = WindowsFS.canRecycle(volumes.map(\.path))
         #else
         let canTrash = true
         #endif
@@ -586,6 +586,8 @@ public struct ArchiveOptimizer: Sendable {
         let partial = directory.appendingPathComponent(".\(UUID().uuidString).squeeze7z-partial")
         do {
             try FileTree.move(archive, to: partial)
+            // The move may have been a long copy to another volume: last chance to stop with nothing changed.
+            try Task.checkCancellation()
         } catch {
             try? fm.removeItem(at: partial)
             throw error

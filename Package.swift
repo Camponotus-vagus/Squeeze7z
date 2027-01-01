@@ -10,7 +10,7 @@ let package = Package(
         .executable(name: "squeeze7z-cli", targets: ["squeeze7z-cli"]),
     ],
     targets: [
-        .target(name: "Squeeze7zCore", linkerSettings: [.linkedLibrary("shell32")]),
+        .target(name: "Squeeze7zCore", linkerSettings: [.linkedLibrary("shell32"), .linkedLibrary("advapi32")]),
         .executableTarget(name: "squeeze7z-cli", dependencies: ["Squeeze7zCore"]),
         .testTarget(name: "Squeeze7zCoreTests", dependencies: ["Squeeze7zCore"],
                     sources: ["TestSupport.swift", "UnitTests.swift", "MediaBlockTests.swift", "QueueScanTests.swift",

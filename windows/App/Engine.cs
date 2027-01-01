@@ -7,6 +7,8 @@ namespace Squeeze7z;
 public static class Engine
 {
     private static readonly TimeSpan KillDelay = TimeSpan.FromSeconds(15);
+    /// <summary>While the archive is put in place, which may be a long copy to another drive.</summary>
+    private static readonly TimeSpan FinishingKillDelay = TimeSpan.FromMinutes(30);
     private static readonly string Folder = Path.Combine(AppContext.BaseDirectory, "engine");
     private static readonly string Executable = Path.Combine(Folder, "squeeze7z-cli.exe");
 
@@ -50,13 +52,18 @@ public static class Engine
             process.BeginErrorReadLine();
 
             // Closing stdin asks the engine to stop and clean up.
-            using var registration = cancel.Register(() => _ = StopAsync(process));
+            var finishing = false;
+            using var registration = cancel.Register(() => _ = StopAsync(process, () => Volatile.Read(ref finishing)));
             EngineEvent? outcome = null;
             while (outcome is null && await process.StandardOutput.ReadLineAsync(CancellationToken.None) is { } line)
             {
                 var e = Protocol.ParseEvent(line);
                 if (e is ResultEvent or ErrorEvent) outcome = e;
-                else if (e is not null) report(e);
+                else if (e is not null)
+                {
+                    if (e is PhaseEvent phase) Volatile.Write(ref finishing, phase.Name == "Finishing");
+                    report(e);
+                }
             }
             if (!await ExitedAsync(process)) Kill(process);
             await ExitedAsync(process);
@@ -90,16 +97,18 @@ public static class Engine
         return Process.Start(info) ?? throw new IOException("no process was started");
     }
 
-    private static async Task StopAsync(Process process)
+    private static async Task StopAsync(Process process, Func<bool> isFinishing)
     {
         try { process.StandardInput.Close(); } catch (Exception e) when (e is IOException or InvalidOperationException) { }
-        if (!await ExitedAsync(process)) Kill(process);
+        if (await ExitedAsync(process)) return;
+        if (isFinishing() && await ExitedAsync(process, FinishingKillDelay)) return;
+        Kill(process);
     }
 
-    /// <summary>Waits up to 15 s. True as well when the process has been disposed, which is after its end.</summary>
-    private static async Task<bool> ExitedAsync(Process process)
+    /// <summary>Waits up to 15 s, or <paramref name="limit"/>. True as well when the process has been disposed, which is after its end.</summary>
+    private static async Task<bool> ExitedAsync(Process process, TimeSpan? limit = null)
     {
-        using var timeout = new CancellationTokenSource(KillDelay);
+        using var timeout = new CancellationTokenSource(limit ?? KillDelay);
         try
         {
             await process.WaitForExitAsync(timeout.Token);

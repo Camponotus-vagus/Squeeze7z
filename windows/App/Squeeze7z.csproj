@@ -37,9 +37,6 @@
 
   <ItemGroup>
     <PackageReference Include="Microsoft.WindowsAppSDK" Version="1.8.260921001" />
-    <!-- Parts of the SDK the app does not use: left out, they would add 40 MB (onnxruntime.dll, DirectML.dll). -->
-    <PackageReference Include="Microsoft.WindowsAppSDK.AI" Version="1.8.79" ExcludeAssets="all" />
-    <PackageReference Include="Microsoft.WindowsAppSDK.ML" Version="1.8.2223" ExcludeAssets="all" />
     <PackageReference Include="BouncyCastle.Cryptography" Version="2.7.0" />
     <Content Include="Assets\AppIcon.ico" CopyToOutputDirectory="PreserveNewest" />
   </ItemGroup>

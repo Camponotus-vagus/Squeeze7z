@@ -51,6 +51,11 @@ try {
         '-p:Platform=x64' "-p:Version=$Version" -o $stage
     Assert-ExitCode 'dotnet publish'
     if (-not (Test-Path -LiteralPath (Join-Path $stage 'Squeeze7z.exe'))) { throw 'dotnet publish wrote no Squeeze7z.exe' }
+    # The machine learning runtime that comes with the Windows App SDK: 40 MB the app never loads.
+    foreach ($name in @('onnxruntime.dll', 'onnxruntime_providers_shared.dll', 'Microsoft.ML.OnnxRuntime.dll', 'DirectML.dll')) {
+        $file = Join-Path $stage $name
+        if (Test-Path -LiteralPath $file) { Remove-Item -LiteralPath $file }
+    }
 
     Write-Log 'Staging the engine'
     New-Item -ItemType Directory -Path (Join-Path $engine '7zip') -Force | Out-Null

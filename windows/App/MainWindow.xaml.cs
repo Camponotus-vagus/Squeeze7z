@@ -335,7 +335,7 @@ public sealed partial class MainWindow : Window
         if (answer == ContentDialogResult.Primary)
         {
             queue.Stop();
-            // The engine has 15 s to clean up before it is killed.
+            // An engine that needs longer finishes its clean-up by itself after the app has gone.
             await queue.WaitUntilIdleAsync(TimeSpan.FromSeconds(20));
             CloseForUpdate();
         }

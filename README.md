@@ -101,8 +101,8 @@ Smart is the default and the right choice almost always.
 
 - A folder is copied to the temporary folder before it is compressed (on the Mac it is cloned, at no cost), so it needs that much more free space.
 - Archives and folders with symbolic links or junctions are refused, and so are archives with names Windows cannot hold (`a:b`, `con.txt`). Nothing is changed.
-- Unix permissions stored in a tar or zip are not carried over.
-- "Replace original" works on internal drives only. Network and removable drives may have no Recycle Bin, so there the original stays and the result is a new file.
+- Unix permissions stored in a tar or zip are not carried over, nor are NTFS alternate data streams, such as the mark of files downloaded from the internet.
+- "Replace original" needs the Recycle Bin. Where Windows would delete the original for good (network and removable drives, the bin turned off or too small for the file) the original stays and the result is a new file.
 - Jobs run one at a time.
 
 ## Command line

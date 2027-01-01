@@ -127,6 +127,7 @@ public sealed class JobQueue(AppSettings settings, Action saveSettings)
         }
         cancel = null;
         var requeue = job.RequeueAfterCancel;
+        job.RequeueAfterCancel = false;
         job.Finish(outcome, DateTime.UtcNow);
         if (job.Status == JobStatus.Cancelled && requeue && IsActive) job.Reset();
         // A folder stays where it is: the archive is a copy, so nothing was saved.

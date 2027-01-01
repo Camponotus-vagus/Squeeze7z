@@ -327,19 +327,79 @@ enum WindowsFS {
 
     // MARK: Recycle Bin
 
-    /// Only files on a fixed drive with a path of ordinary length go to the Recycle Bin. Elsewhere (network and
-    /// removable drives) Windows would delete them for good.
-    static func canRecycle(_ path: String) -> Bool {
-        let text = native(path)
-        let head = Array(text.utf8.prefix(3))
-        guard head.count == 3, head[1] == 0x3A, head[2] == 0x5C, text.utf16.count < 259 else { return false }
-        let type = String(text.prefix(3)).withCString(encodedAs: UTF16.self) { GetDriveTypeW($0) }
-        return type == 3   // DRIVE_FIXED
+    /// Whether Windows would keep these files in the Recycle Bin. It deletes for good what is on a network or
+    /// removable drive, what does not fit in the bin of the drive, and everything when the bin is turned off.
+    static func canRecycle(_ paths: [String]) -> Bool {
+        var bytes: [String: Int64] = [:]
+        for path in paths {
+            let text = native(path)
+            guard text.utf16.count < 259, let root = volumeRoot(text), let item = try? status(text) else { return false }
+            bytes[root, default: 0] += item.size
+        }
+        return bytes.allSatisfy { root, size in
+            root.withCString(encodedAs: UTF16.self) { GetDriveTypeW($0) } == 3   // DRIVE_FIXED
+                && fitsRecycleBin(bytes: size, settings: recycleBinSettings(root))
+        }
+    }
+
+    struct RecycleBinSettings {
+        /// "Don't move files to the Recycle Bin", for the drive or as a policy.
+        var isOff: Bool
+        /// Nil until Windows has written one for the drive.
+        var maxMegabytes: Int64?
+        var diskBytes: Int64
+    }
+
+    /// Without a stored limit Windows uses at least 5% of the drive.
+    static func fitsRecycleBin(bytes: Int64, settings: RecycleBinSettings?) -> Bool {
+        guard let settings, !settings.isOff else { return false }
+        return bytes < (settings.maxMegabytes.map { $0 << 20 } ?? settings.diskBytes / 20)
+    }
+
+    /// "C:\" or the folder another volume is mounted on.
+    private static func volumeRoot(_ path: String) -> String? {
+        var buffer = [WCHAR](repeating: 0, count: 300)
+        let ok: Bool = path.withCString(encodedAs: UTF16.self) { GetVolumePathNameW($0, &buffer, DWORD(300)) }
+        return ok ? String(decoding: buffer.prefix { $0 != 0 }, as: UTF16.self) : nil
+    }
+
+    private static func recycleBinSettings(_ root: String) -> RecycleBinSettings? {
+        var buffer = [WCHAR](repeating: 0, count: 100)
+        let named: Bool = root.withCString(encodedAs: UTF16.self) { GetVolumeNameForVolumeMountPointW($0, &buffer, DWORD(100)) }
+        // \\?\Volume{GUID}\
+        let volume = String(decoding: buffer.prefix { $0 != 0 }, as: UTF16.self)
+        var total = ULARGE_INTEGER()
+        let sized: Bool = root.withCString(encodedAs: UTF16.self) { GetDiskFreeSpaceExW($0, nil, &total, nil) }
+        guard named, sized, let open = volume.firstIndex(of: "{"), let close = volume.firstIndex(of: "}") else { return nil }
+        let explorer = "Software\\Microsoft\\Windows\\CurrentVersion\\"
+        let drive = explorer + "Explorer\\BitBucket\\Volume\\" + volume[open...close]
+        let policy = explorer + "Policies\\Explorer"
+        let off = registryNumber(currentUser, drive, "NukeOnDelete") ?? 0 != 0
+            || registryNumber(currentUser, policy, "NoRecycleFiles") ?? 0 != 0
+            || registryNumber(localMachine, policy, "NoRecycleFiles") ?? 0 != 0
+        return RecycleBinSettings(isOff: off, maxMegabytes: registryNumber(currentUser, drive, "MaxCapacity").map(Int64.init),
+                                  diskBytes: Int64(clamping: total.QuadPart))
+    }
+
+    // HKEY_CURRENT_USER and HKEY_LOCAL_MACHINE
+    private static let currentUser = Int(Int32(bitPattern: 0x8000_0001))
+    private static let localMachine = Int(Int32(bitPattern: 0x8000_0002))
+
+    private static func registryNumber(_ root: Int, _ key: String, _ name: String) -> DWORD? {
+        var value: DWORD = 0
+        var size = DWORD(MemoryLayout<DWORD>.size)
+        let result = key.withCString(encodedAs: UTF16.self) { wideKey in
+            name.withCString(encodedAs: UTF16.self) { wideName in
+                // RRF_RT_REG_DWORD
+                RegGetValueW(HKEY(bitPattern: root), wideKey, wideName, 0x10, nil, &value, &size)
+            }
+        }
+        return result == 0 ? value : nil
     }
 
     static func moveToRecycleBin(_ path: String) throws {
         let text = native(path)
-        guard canRecycle(text) else {
+        guard canRecycle([text]) else {
             throw OptimizerError.folderProblem("\(text) cannot be moved to the Recycle Bin.")
         }
         // The list of paths ends with a second NUL.

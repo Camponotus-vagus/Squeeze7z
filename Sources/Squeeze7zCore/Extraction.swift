@@ -94,6 +94,10 @@ enum SourceChecks {
             }
             #if os(Windows)
             if entry.isSymlink { throw OptimizerError.notAnArchive(linkRefusal(entry.path)) }
+            // 7-Zip shows a backslash inside a Unix name as U+F05C.
+            if entry.path.contains("\u{F05C}") {
+                throw OptimizerError.notAnArchive("\(entry.path) has a backslash in its name, which Windows does not allow")
+            }
             for name in canonicalPath(entry.path).split(separator: "/") {
                 if let problem = WindowsFS.nameProblem(String(name)) {
                     throw OptimizerError.notAnArchive("\(entry.path) cannot be extracted under its own name: \(problem)")

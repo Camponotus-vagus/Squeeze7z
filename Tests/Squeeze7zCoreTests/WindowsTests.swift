@@ -116,7 +116,11 @@ import WinSDK
         try TestSupport.textBytes(60_000).write(to: tree.appendingPathComponent("a.txt"))
         let archive = dir.appendingPathComponent("old.zip")
         try TestSupport.makeArchive(from: tree, at: archive, type: "zip", extra: ["-mx=1"])
-        guard WindowsFS.canRecycle(archive.path) else { return }
+        guard WindowsFS.canRecycle([archive.path]) else {
+            // A PC with the Recycle Bin turned off; the CI machine has it.
+            #expect(ProcessInfo.processInfo.environment["CI"] == nil)
+            return
+        }
         var s = OptimizerSettings()
         s.outputMode = .replaceOriginal
         let result = try await ArchiveOptimizer(tool: try TestSupport.tool(), settings: s,
@@ -127,8 +131,42 @@ import WinSDK
     }
 
     @Test func networkPathsAreNeverRecycled() {
-        #expect(!WindowsFS.canRecycle("\\\\server\\share\\a.zip"))
-        #expect(!WindowsFS.canRecycle("C:/" + String(repeating: "a", count: 300)))
+        #expect(!WindowsFS.canRecycle(["\\\\server\\share\\a.zip"]))
+        #expect(!WindowsFS.canRecycle(["C:/" + String(repeating: "a", count: 300)]))
+    }
+
+    @Test func recycleBinLimitsAreRespected() {
+        func fits(_ bytes: Int64, off: Bool = false, max: Int64?) -> Bool {
+            WindowsFS.fitsRecycleBin(bytes: bytes, settings: .init(isOff: off, maxMegabytes: max, diskBytes: 100 << 30))
+        }
+        #expect(fits(10 << 20, max: 100))
+        #expect(!fits(200 << 20, max: 100))
+        #expect(!fits(1, off: true, max: 100))
+        #expect(fits(4 << 30, max: nil))
+        #expect(!fits(6 << 30, max: nil))
+        #expect(!WindowsFS.fitsRecycleBin(bytes: 1, settings: nil))
+    }
+
+    /// A tar made on Unix may hold a file whose name contains a backslash: it must not become a folder.
+    @Test func aBackslashInAUnixNameIsRefused() async throws {
+        let dir = try TestSupport.makeTempDir("win-backslash")
+        defer { FileTree.forceRemove(dir) }
+        var header = [UInt8](repeating: 0, count: 512)
+        func put(_ text: String, at offset: Int) { for (i, byte) in text.utf8.enumerated() { header[offset + i] = byte } }
+        put("a\\b.txt", at: 0)
+        put("0000644\0", at: 100); put("0000000\0", at: 108); put("0000000\0", at: 116)
+        put("00000020000\0", at: 124); put("00000000000\0", at: 136)
+        put("        ", at: 148); put("0", at: 156); put("ustar\u{0}00", at: 257)
+        let sum = header.reduce(0) { $0 + Int($1) }
+        let octal = String(sum, radix: 8)
+        put(String(repeating: "0", count: 6 - octal.count) + octal + "\0 ", at: 148)
+        let archive = dir.appendingPathComponent("unix.tar")
+        try (Data(header) + Data(repeating: 0x61, count: 8192) + Data(count: 1024)).write(to: archive)
+        let tool = try TestSupport.tool()
+        let listing = try await tool.list(archive)
+        #expect(listing.entries.count == 1 && listing.entries.first?.size == 8192, "\(listing.entries.map(\.path))")
+        let optimizer = ArchiveOptimizer(tool: tool, settings: OptimizerSettings())
+        await #expect(throws: OptimizerError.self, "\(listing.entries.map(\.path))") { try await optimizer.optimize(archive) { _ in } }
     }
 
     @Test func outputInsideTheFolderIsRefused() async throws {

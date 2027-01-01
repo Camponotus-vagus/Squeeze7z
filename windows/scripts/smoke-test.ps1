@@ -188,6 +188,18 @@ if (-not $running) { throw 'Squeeze7z did not start after the update' }
 Start-Sleep -Seconds 5
 $running = @(Get-Process -Name 'Squeeze7z' -ErrorAction SilentlyContinue)
 if (-not $running) { throw 'Squeeze7z started after the update and stopped again within 5 s' }
+
+Write-Host '==> Silent update while the app is open'
+$process = Start-Process -FilePath $setup[0].FullName -PassThru `
+    -ArgumentList "/SILENT /SP- /SUPPRESSMSGBOXES /NORESTART /RELAUNCH=1 /DIR=`"$installDir`""
+$null = $process.Handle
+if (-not $process.WaitForExit(120 * 1000)) {
+    $process.Kill()
+    throw 'the update did not give up although the app stayed open'
+}
+if ($process.ExitCode -eq 0) { throw 'the update went on although the app was open' }
+if (-not (Get-Process -Name 'Squeeze7z' -ErrorAction SilentlyContinue)) { throw 'the update closed an open app' }
+
 foreach ($instance in $running) {
     [void]$instance.CloseMainWindow()
     if (-not $instance.WaitForExit(15 * 1000)) {
