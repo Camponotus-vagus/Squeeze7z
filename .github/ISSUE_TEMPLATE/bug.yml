@@ -13,15 +13,15 @@ body:
     id: version
     attributes:
       label: Squeeze7z version
-      description: Squeeze7z → About Squeeze7z.
+      description: Squeeze7z → About Squeeze7z on the Mac, Settings on Windows.
       placeholder: "0.2.2"
     validations:
       required: true
   - type: input
     id: macos
     attributes:
-      label: macOS version and Mac
-      placeholder: "macOS 26.1, MacBook Air M3, 16 GB"
+      label: System and computer
+      placeholder: "macOS 26.1, MacBook Air M3, 16 GB, or Windows 11 25H2, Ryzen 7, 32 GB"
     validations:
       required: true
   - type: input
